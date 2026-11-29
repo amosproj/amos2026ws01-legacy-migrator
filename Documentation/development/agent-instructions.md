@@ -52,6 +52,7 @@ The React/TypeScript frontend and Python/FastAPI backend run separately. The ing
 
 ## Work tracking
 
+- Write each refactoring ticket from `Documentation/development/work-package-issue-template.md` and keep its headings. When you create tickets, fill in every section and create the issue with `gh issue create --label refactoring --body-file <file>`. A ticket missing a section is not ready to start. Before you start work on one, name the missing sections and ask the developer to fill them in.
 - Each ticket branch has a tracking file at `.work/<branch>.md`, created by `scripts/new-work-package.sh <issue>` from `Documentation/development/work-package-template.md`. The issue states what to do and when it is done. The tracking file records how far the work has got.
 - At the start of a session, read the tracking file, then the issue and its latest comments. Continue from "Next step". If the file and the code disagree, trust the code and correct the file.
 - After each completed step, rewrite "Current state" with the status, the next step and any blockers. Append decisions with their reason and validation runs with the directory, command and result. Tick a plan step only after its validation entry exists.
