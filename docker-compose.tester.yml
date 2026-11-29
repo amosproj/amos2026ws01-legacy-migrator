@@ -25,12 +25,6 @@ services:
       neo4j:
         condition: service_healthy
     volumes:
-      - type: bind
-        source: ${REFERENCE_SOURCE:?Set the reference repository path}
-        target: /reference
-        read_only: true
-        bind:
-          create_host_path: false
       - ./backend/code-ingestion-pipeline/tester_ingest.py:/tester/tester_ingest.py:ro
       - ./backend/code-ingestion-pipeline/config/reference-source.yaml:/tester/reference-source.yaml:ro
       - graph-run:/graph-run
@@ -47,8 +41,8 @@ services:
       LLM_NAME: ${LLM_NAME:-qwen3.5:2b}
       LLM_EXTRA_BODY: '{"reasoning_effort":"none","think":false,"temperature":0}'
     depends_on:
-      ingestion:
-        condition: service_completed_successfully
+      neo4j:
+        condition: service_healthy
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
       interval: 3s
