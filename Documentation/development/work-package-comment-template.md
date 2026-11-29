@@ -1,18 +1,28 @@
 <!--
-Refactoring work package issue template.
+Refactoring work package comment template.
 
-Use this as the issue body for one reviewable refactoring step. Fill in every
-section so a coding agent can start from the issue alone, then delete these
-comments. Follow the refactoring and validation guidance in
-Documentation/development/agent-instructions.md.
+Every refactoring ticket has two parts:
+1. The issue description, written with the team's existing issue template in
+   .github/ISSUE_TEMPLATE/ and following it exactly. Acceptance criteria and the
+   Definition of Done go there.
+2. One comment on that issue, written with this template. It holds the technical
+   brief a coding agent needs to start: what must not change, which files the
+   ticket owns, dependencies, how to validate and how risky it is.
 
-Create the issue with a title starting "refactor: " and the refactoring label:
-  gh issue create --title "refactor: …" --label refactoring --body-file <filled copy>
-or paste the filled copy into a blank issue.
+Keep the first heading exactly as "## Refactoring work package" so developers,
+agents and scripts/new-work-package.sh can find the comment. Fill in every
+section and drop these HTML comments before posting.
 
-After creating it, add the issue as a sub-issue of the refactoring parent issue
-and set "blocked by" for every issue under "Depends on".
+Posting it:
+- In the browser: open the issue, paste the filled text into the comment box
+  and click "Comment".
+- With the GitHub CLI (optional): gh issue comment <issue> --body-file <filled copy>
+
+After posting, add the issue as a sub-issue of the refactoring parent issue and
+set "blocked by" for every issue under "Depends on".
 -->
+
+## Refactoring work package
 
 ### Problem
 
@@ -46,18 +56,12 @@ issue sidebar. Example: #150 (characterization tests for source lookup) -->
 ### Validation
 
 <!-- Exact commands with their working directory, plus one check through a real caller
-that shows behaviour is unchanged.
+that shows behaviour is unchanged. Each acceptance criterion in the issue description
+should be covered by at least one of these checks.
 Example:
 - `cd backend && uv run ruff check . && uv run ty check && uv run pytest`
 - Characterization test `tests/api/test_sources.py::test_stale_commit` passes before and after
 - Manual: ask the chat a question that cites a source; the link opens the pinned commit -->
-
-### Done when
-
-<!-- Checkable criteria a reviewer can tick. Example:
-- [ ] One implementation of source lookup remains and both callers use it
-- [ ] All validation steps above pass and are recorded in the PR
-- [ ] No change to API responses or CLI output -->
 
 ### Risk
 

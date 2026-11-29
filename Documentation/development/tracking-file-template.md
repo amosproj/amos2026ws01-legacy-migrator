@@ -9,17 +9,23 @@ Move decisions and validation evidence into the PR description, then delete
 this file in the last commit before merging (CI blocks PRs that still contain .work/).
 
 Rules for agents:
-- Read this file and the issue at the start of every session.
+- Read this file at the start of every session. "Ticket" holds a copy of the issue
+  description and the work package comment, so you do not need GitHub access.
+  Ask the developer whether the issue has changed since it was copied.
 - Rewrite "Current state" after every completed step. Do not append to it.
 - Append to "Decisions" and "Validation log". Never delete entries.
 - Only tick a plan step after a matching Validation log entry exists.
 - Put unrelated problems under "Noticed, out of scope" instead of fixing them.
 -->
 
+## Ticket
+
+{{TICKET}}
+
 ## Current state
 
 Status: not started
-Next step: read the issue, confirm the behaviour to preserve and write the plan below.
+Next step: read the ticket above, confirm the behaviour to preserve and write the plan below.
 Blockers: none
 
 ## Plan

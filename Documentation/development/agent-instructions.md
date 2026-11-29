@@ -52,9 +52,17 @@ The React/TypeScript frontend and Python/FastAPI backend run separately. The ing
 
 ## Work tracking
 
-- Write each refactoring ticket from `Documentation/development/work-package-issue-template.md` and keep its headings. When you create tickets, fill in every section and create the issue with `gh issue create --label refactoring --body-file <file>`. A ticket missing a section is not ready to start. Before you start work on one, name the missing sections and ask the developer to fill them in.
-- Each ticket branch has a tracking file at `.work/<branch>.md`, created by `scripts/new-work-package.sh <issue>` from `Documentation/development/work-package-template.md`. The issue states what to do and when it is done. The tracking file records how far the work has got.
-- At the start of a session, read the tracking file, then the issue and its latest comments. Continue from "Next step". If the file and the code disagree, trust the code and correct the file.
+### Writing refactoring tickets
+
+- A refactoring ticket has an issue description and one work package comment. Write the description with the team's existing issue template in `.github/ISSUE_TEMPLATE/` and follow it exactly: keep its headings, order and fixed text. Write the comment with `Documentation/development/work-package-comment-template.md`, keeping its first heading `## Refactoring work package` unchanged.
+- Fill in every section of both and keep them consistent. The validation checks in the comment should cover each acceptance criterion in the description.
+- Do not create issues or post comments yourself unless the developer asks. For each ticket, output the title, the issue description and the work package comment as separate Markdown code blocks fenced with four backticks, without template HTML comments, so the developer can paste them into GitHub. A developer who uses the GitHub CLI can instead save each block to a file and run `gh issue create --title "<title>" --body-file <description file>` followed by `gh issue comment <issue> --body-file <comment file>`.
+- A ticket without a complete work package comment is not ready to start. Before working on one, name the missing sections and ask the developer to fill them in.
+
+### Working on a ticket
+
+- Each ticket branch has a tracking file at `.work/<branch>.md`. The developer creates both with `scripts/new-work-package.sh <issue> "<title>"` from `Documentation/development/tracking-file-template.md`. Its "Ticket" section holds a copy of the issue description and the work package comment. Without the GitHub CLI the developer pastes them in. With a logged-in GitHub CLI the script fills them in and the title can be left out. The ticket states what to do and when it is done. The rest of the tracking file records how far the work has got.
+- At the start of a session, read the tracking file. Work from its "Ticket" section instead of fetching the issue. If the section is empty, ask the developer to paste the ticket. Ask whether the issue or its comments have changed since they were copied. Continue from "Next step". If the file and the code disagree, trust the code and correct the file.
 - After each completed step, rewrite "Current state" with the status, the next step and any blockers. Append decisions with their reason and validation runs with the directory, command and result. Tick a plan step only after its validation entry exists.
 - Record problems outside the ticket's scope under "Noticed, out of scope" and leave them for a new issue. Keep the tracking file free of credentials and personal access details.
 - Commit the tracking file together with the code it describes. Before merging, move the decisions and validation evidence into the PR description and delete the file. CI fails PRs into `develop` or `main` that still contain `.work/`.

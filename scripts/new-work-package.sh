@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Start work on a ticket: create the ticket branch from develop and a tracking file in .work/.
 #
-# Usage (from the repository root):
-#   scripts/new-work-package.sh <issue-number> [short-title]
+# Usage (from anywhere inside the repository):
+#   scripts/new-work-package.sh <issue-number> "<issue title>"
 #
-# With the GitHub CLI (gh) installed and logged in, the title is read from the issue.
-# Without gh, pass the title yourself.
+# Afterwards, open the tracking file and paste the issue description and the
+# "Refactoring work package" comment into its "Ticket" section.
+#
+# Optional: with the GitHub CLI (gh) installed and logged in, you can leave out
+# the title. The script then reads the title, description and work package
+# comment from GitHub and fills in the "Ticket" section for you.
 set -euo pipefail
 
 usage() {
-  echo "Usage: scripts/new-work-package.sh <issue-number> [short-title]" >&2
+  echo "Usage: scripts/new-work-package.sh <issue-number> \"<issue title>\"" >&2
   exit 1
 }
 
@@ -20,20 +24,26 @@ title=${2:-}
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
-template=Documentation/development/work-package-template.md
+template=Documentation/development/tracking-file-template.md
 base=${BASE_BRANCH:-develop}
 repo_url=https://github.com/amosproj/amos2026ws01-legacy-migrator
+issue_url="$repo_url/issues/$issue"
+
+use_gh=false
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  use_gh=true
+fi
 
 if [[ -z $title ]]; then
-  if command -v gh >/dev/null 2>&1; then
-    title=$(gh issue view "$issue" --json title --jq .title) || {
-      echo "Could not read issue #$issue with gh. Pass the title as the second argument." >&2
-      exit 1
-    }
-  else
-    echo "gh is not installed. Pass the title: scripts/new-work-package.sh $issue \"short title\"" >&2
+  if ! $use_gh; then
+    echo "Pass the issue title as the second argument:" >&2
+    echo "  scripts/new-work-package.sh $issue \"<title from $issue_url>\"" >&2
     exit 1
   fi
+  title=$(gh issue view "$issue" --json title --jq .title) || {
+    echo "Could not read issue #$issue with gh. Pass the title as the second argument." >&2
+    exit 1
+  }
 fi
 
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
@@ -51,13 +61,54 @@ slug=$(printf '%s' "$title" \
 branch="$issue-$slug"
 work_file=".work/$branch.md"
 
-git fetch origin "$base"
-base_sha=$(git rev-parse --short "origin/$base")
-
 if git show-ref --verify --quiet "refs/heads/$branch"; then
   echo "Branch $branch already exists. Check it out and read $work_file instead." >&2
   exit 1
 fi
+
+git fetch origin "$base"
+base_sha=$(git rev-parse --short "origin/$base")
+
+# Content for the "Ticket" section: copied from GitHub with gh, otherwise a paste reminder.
+ticket_file=$(mktemp)
+trap 'rm -f "$ticket_file"' EXIT
+ticket_filled=false
+if $use_gh; then
+  description=$(gh issue view "$issue" --json body --jq .body) || description=
+  comment=$(gh issue view "$issue" --json comments --jq \
+    '[.comments[] | select(.body | startswith("## Refactoring work package")) | .body] | last // ""') || comment=
+  if [[ -n $comment ]]; then
+    # Nest headings below "## Ticket": description headings go under "### Issue description",
+    # the comment's own "## Refactoring work package" becomes "###".
+    # Lines inside ``` fences (for example shell comments) are left alone.
+    demote() {
+      awk -v add="$1" '
+        /^```/ { fenced = !fenced }
+        !fenced && /^#{1,5} / { $0 = add $0 }
+        { print }
+      '
+    }
+    {
+      printf '### Issue description\n\n'
+      printf '%s\n\n' "$description" | demote '##'
+      printf '%s\n' "$comment" | demote '#'
+    } > "$ticket_file"
+    ticket_filled=true
+  else
+    echo "Could not find a \"## Refactoring work package\" comment on #$issue. Paste the ticket by hand." >&2
+  fi
+fi
+if ! $ticket_filled; then
+  cat > "$ticket_file" <<EOF
+<!-- Paste the issue description and the "Refactoring work package" comment from
+$issue_url below, then delete this comment. -->
+
+### Issue description
+
+### Refactoring work package
+EOF
+fi
+
 # --no-track so a later push goes to origin/<branch>, not to the base branch.
 git switch --no-track -c "$branch" "origin/$base"
 
@@ -66,13 +117,24 @@ mkdir -p .work
 escape() { printf '%s' "$1" | sed -e 's/[\/&|]/\\&/g'; }
 sed -e "s|{{ISSUE}}|$issue|g" \
     -e "s|{{TITLE}}|$(escape "$title")|g" \
-    -e "s|{{ISSUE_URL}}|$repo_url/issues/$issue|g" \
+    -e "s|{{ISSUE_URL}}|$issue_url|g" \
     -e "s|{{BRANCH}}|$branch|g" \
     -e "s|{{BASE}}|$base@$base_sha|g" \
-    "$template" > "$work_file"
+    "$template" \
+  | awk -v ticket="$ticket_file" '
+      $0 == "{{TICKET}}" { while ((getline line < ticket) > 0) print line; next }
+      { print }
+    ' > "$work_file"
 
 git add "$work_file"
 git commit -s -q -m "chore: start work package #$issue"
 
 echo "Created branch $branch and $work_file."
-echo "Next: start your agent and tell it to read $work_file and issue #$issue."
+if $ticket_filled; then
+  echo "The Ticket section was filled from GitHub."
+else
+  echo "Next: open $work_file and paste the issue description and work package comment from"
+  echo "  $issue_url"
+  echo "into the Ticket section, then commit it."
+fi
+echo "Then start your agent and tell it to read $work_file."
