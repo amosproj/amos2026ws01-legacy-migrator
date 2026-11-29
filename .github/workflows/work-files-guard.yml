@@ -1,0 +1,30 @@
+name: Work files guard
+
+# Tracking files in .work/ belong to a feature branch only.
+# This check fails a PR into develop or main until the file is removed.
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  no-work-files:
+    name: No .work/ files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Fail if .work/ contains tracked files
+        run: |
+          files=$(git ls-files .work)
+          if [ -n "$files" ]; then
+            echo "::error::Remove the work package tracking file before merging. Move its decisions and validation log into the PR description first."
+            echo "$files"
+            exit 1
+          fi

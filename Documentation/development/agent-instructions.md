@@ -50,6 +50,14 @@ The React/TypeScript frontend and Python/FastAPI backend run separately. The ing
 - Review documentation alongside its callers. Before moving or deleting an apparent orphan under `Documentation/`, check links, workflows and how deliverables are generated. A research prototype, a PDF generator and a runtime component have different users. Keep one maintained set of instructions for each workflow and link to it from other guides.
 - For research tickets, document a concrete example, its impact, the affected callers and a way to verify an improvement. Record open decisions for the team before turning a proposal into implementation work.
 
+## Work tracking
+
+- Each ticket branch has a tracking file at `.work/<branch>.md`, created by `scripts/new-work-package.sh <issue>` from `Documentation/development/work-package-template.md`. The issue states what to do and when it is done. The tracking file records how far the work has got.
+- At the start of a session, read the tracking file, then the issue and its latest comments. Continue from "Next step". If the file and the code disagree, trust the code and correct the file.
+- After each completed step, rewrite "Current state" with the status, the next step and any blockers. Append decisions with their reason and validation runs with the directory, command and result. Tick a plan step only after its validation entry exists.
+- Record problems outside the ticket's scope under "Noticed, out of scope" and leave them for a new issue. Keep the tracking file free of credentials and personal access details.
+- Commit the tracking file together with the code it describes. Before merging, move the decisions and validation evidence into the PR description and delete the file. CI fails PRs into `develop` or `main` that still contain `.work/`.
+
 ## Validation and handoff
 
 - Run the relevant checks from the same directory and with the same locked dependencies as CI. The backend workflow covers Ruff, ty, API tests and the separate ingestion test suite. The frontend workflow covers ESLint, TypeScript, tests and the production build. [Backend checks](https://github.com/amosproj/amos2026ws01-legacy-migrator/blob/develop/.github/workflows/backend-tests.yml) · [Frontend checks](https://github.com/amosproj/amos2026ws01-legacy-migrator/blob/develop/.github/workflows/frontend-tests.yml)
