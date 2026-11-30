@@ -1,4 +1,4 @@
-# Local checkout or saved export mounted by the tester launcher.
+# Optional local checkout mounted by the tester launcher.
 services:
   ingestion:
     volumes:

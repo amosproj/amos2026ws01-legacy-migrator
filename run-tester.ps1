@@ -1,22 +1,10 @@
 param(
-    [string]$ReferenceSource,
-    [switch]$Fresh
+    [string]$ReferenceSource
 )
 
 $ErrorActionPreference = "Stop"
-if ($Fresh -and $PSBoundParameters.ContainsKey("ReferenceSource")) {
-    throw "Choose -Fresh or -ReferenceSource."
-}
-$useExport = -not $Fresh -and -not $PSBoundParameters.ContainsKey("ReferenceSource")
-if ($useExport) {
-    $ReferenceSource = Join-Path $PSScriptRoot "backend/code-ingestion-pipeline/demo-data/step-06-full"
-    foreach ($file in "snapshot-identity.json", "entities.jsonl", "relationships.jsonl", "sources.jsonl") {
-        if (-not (Test-Path -LiteralPath (Join-Path $ReferenceSource $file) -PathType Leaf)) {
-            throw "Demo export is missing $file in $ReferenceSource. Update your develop checkout. See SETUP.md."
-        }
-    }
-}
-if ($Fresh) {
+$useRemoteCheckout = -not $PSBoundParameters.ContainsKey("ReferenceSource")
+if ($useRemoteCheckout) {
     $sshKey = if ($env:SUNSETTRACKER_SSH_KEY) {
         $env:SUNSETTRACKER_SSH_KEY
     } else {
@@ -28,7 +16,7 @@ if ($Fresh) {
     $sshKey = (Resolve-Path -LiteralPath $sshKey).Path
 } else {
     $reference = (Resolve-Path -LiteralPath $ReferenceSource).Path
-    if (-not $useExport -and -not (Test-Path -LiteralPath (Join-Path $reference ".git"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $reference ".git"))) {
         throw "Reference checkout missing: $reference. See SETUP.md."
     }
 }
@@ -75,19 +63,16 @@ $previous = @{
     LLM_NAME = $env:LLM_NAME
 }
 $compose = @("compose", "--project-name", "sunsettracker-tester-$PID", "-f", "docker-compose.tester.yml")
-if ($Fresh) {
+if ($useRemoteCheckout) {
     $compose += @("-f", "docker-compose.tester.remote.yml")
 } else {
     $compose += @("-f", "docker-compose.tester.reference.yml")
-}
-if ($useExport) {
-    $compose += @("-f", "docker-compose.tester.export.yml")
 }
 $ollamaProcess = $null
 $composeStarted = $false
 Push-Location $PSScriptRoot
 try {
-    if (-not $Fresh) { $env:REFERENCE_SOURCE = $reference }
+    if (-not $useRemoteCheckout) { $env:REFERENCE_SOURCE = $reference }
     $env:OLLAMA_HOST = "127.0.0.1:11434"
     if (-not (Test-Ollama)) {
         $ollamaProcess = Start-Process -FilePath "ollama" -ArgumentList "serve" -NoNewWindow -PassThru
@@ -103,17 +88,13 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Could not pull $env:LLM_NAME." }
     }
 
-    if ($useExport) {
-        Write-Host "Loading the saved step-06 export. Open http://localhost:3000 when the frontend starts."
-    } else {
-        Write-Host "Importing step-06 from Git. Open http://localhost:3000 when the frontend starts."
-    }
+    Write-Host "Importing step-06 from Git. Open http://localhost:3000 when the frontend starts."
     $pullOptions = @()
     if (-not $env:SUNSETTRACKER_BACKEND_IMAGE -and -not $env:SUNSETTRACKER_FRONTEND_IMAGE) {
         $pullOptions = @("--pull", "always")
     }
     $composeStarted = $true
-    if ($Fresh) {
+    if ($useRemoteCheckout) {
         docker volume create sunsettracker-reference-checkout | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not create the reference checkout volume." }
         docker @compose up --no-build @pullOptions -d --wait neo4j

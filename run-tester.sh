@@ -2,19 +2,18 @@
 set -euo pipefail
 
 if [[ "${1:-}" == --help || $# -gt 1 ]]; then
-    printf 'Usage: %s [--fresh | path-to-legacy-example-stages]\n' "$0"
+    printf 'Usage: %s [path-to-legacy-example-stages]\n' "$0"
     if (( $# > 1 )); then exit 2; fi
     exit 0
 fi
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-fresh=false
-if [[ "${1:-}" == --fresh ]]; then
-    fresh=true
-else
-    reference="${1:-$root/../legacy-example-stages}"
+use_remote_checkout=true
+if (( $# == 1 )); then
+    use_remote_checkout=false
+    reference="$1"
     if [[ ! -e "$reference/.git" ]]; then
-        printf 'Reference checkout missing: %s. Use --fresh to fetch it inside Docker.\n' "$reference" >&2
+        printf 'Reference checkout missing: %s. Run without arguments to fetch it inside Docker.\n' "$reference" >&2
         exit 1
     fi
     export REFERENCE_SOURCE
@@ -56,7 +55,7 @@ docker_context="$(docker context show)"
 if [[ "$platform" == Linux && "$docker_context" != desktop-linux ]]; then
     compose+=(-f docker-compose.tester.linux.yml)
 fi
-if $fresh; then
+if $use_remote_checkout; then
     compose+=(-f docker-compose.tester.remote.yml)
     if [[ -z "${SUNSETTRACKER_SSH_KEY:-}" && -n "${SSH_AUTH_SOCK:-}" ]] &&
         ssh-add -l >/dev/null 2>&1; then
@@ -107,7 +106,7 @@ if [[ -z "${SUNSETTRACKER_BACKEND_IMAGE:-}" && -z "${SUNSETTRACKER_FRONTEND_IMAG
     pull_options+=(--pull always)
 fi
 compose_started=1
-if $fresh; then
+if $use_remote_checkout; then
     "${compose[@]}" up --no-build "${pull_options[@]}" -d --wait neo4j
     "${compose[@]}" run --rm --no-deps "${pull_options[@]}" "${auth[@]}" ingestion
     "${compose[@]}" up --no-build "${pull_options[@]}" backend frontend
