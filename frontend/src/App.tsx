@@ -10,7 +10,7 @@ import { checkBackendHealth, HealthStatus } from './services/api';
 import type { AppView } from './types/comparison';
 
 const AppShell: React.FC = () => {
-  const { activeView, comparison } = useComparison();
+  const { activeView } = useComparison();
   const [showLegalNotices, setShowLegalNotices] = useState(false);
   const [health, setHealth] = useState<HealthStatus>({
     backendAvailable: false,
@@ -79,7 +79,7 @@ const AppShell: React.FC = () => {
 
       <main className="flex-1 px-4 sm:px-6 py-5 flex flex-col justify-center">
         <div className={activeView === 'chat' ? 'flex flex-col flex-1' : 'hidden'}>
-          <ChatInterface selectedStep={comparison.target.stepId} />
+          <ChatInterface />
         </div>
         <div className={activeView === 'diff' ? 'flex flex-col flex-1' : 'hidden'}>
           <DiffInterface />
