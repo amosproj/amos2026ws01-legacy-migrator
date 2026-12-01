@@ -1,8 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import mermaid from 'mermaid';
 import { Layers, Network, Server, RefreshCw, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { useComparison } from '../../context/comparisonContext';
+import { usePreservedScroll } from '../../hooks/usePreservedScroll';
 import { Arc42ViewType } from '../../types/arc42';
 import { MOCK_ARC42_VIEWS } from '../../services/mockData';
+import { SnapshotSummary } from '../common/SnapshotSummary';
 
 // Initialize mermaid with Vercel light theme tokens
 mermaid.initialize({
@@ -24,11 +27,14 @@ mermaid.initialize({
 });
 
 export const ViewsInterface: React.FC = () => {
+  const { activeView, comparison } = useComparison();
+  const isActive = activeView === 'arc42';
+
   const [selectedView, setSelectedView] = useState<Arc42ViewType>('building_block');
   const [zoom, setZoom] = useState<number>(1);
   const [svgContent, setSvgContent] = useState<string>('');
   const [isRendering, setIsRendering] = useState<boolean>(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRef = usePreservedScroll<HTMLDivElement>(isActive);
 
   const currentViewMeta = MOCK_ARC42_VIEWS.find((v) => v.id === selectedView) || MOCK_ARC42_VIEWS[0];
 
@@ -133,6 +139,20 @@ export const ViewsInterface: React.FC = () => {
         </div>
       </div>
 
+      {/* Synced Legacy vs. Target Snapshot Header */}
+      <div
+        data-testid="arc42-snapshot-header"
+        className="px-5 py-3 bg-[#fafafa] border-b border-[#ebebeb] space-y-2.5"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-xs font-mono font-semibold text-[#171717]">
+            {comparison.title}
+          </h2>
+          <p className="text-[11px] text-[#525252]">{comparison.summary}</p>
+        </div>
+        <SnapshotSummary comparison={comparison} compact />
+      </div>
+
       {/* Subheader description & legend */}
       <div className="px-5 py-2.5 bg-[#ffffff] border-b border-[#ebebeb] flex items-center justify-between text-xs text-[#737373]">
         <div>
@@ -166,7 +186,8 @@ export const ViewsInterface: React.FC = () => {
       {/* Diagram Canvas */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-auto p-6 flex items-center justify-center bg-[#fafafa] relative"
+        data-testid="arc42-diagram-scroll"
+        className="flex-1 min-h-0 overflow-auto p-6 flex items-center justify-center bg-[#fafafa] relative"
       >
         {isRendering ? (
           <div className="flex items-center gap-2 text-[#737373] text-xs font-mono">

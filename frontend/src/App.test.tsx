@@ -5,6 +5,13 @@ import App from './App';
 import { checkBackendHealth } from './services/api';
 import { INITIAL_SUGGESTIONS } from './services/mockData';
 
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: vi.fn(),
+    render: vi.fn().mockResolvedValue({ svg: '<svg data-testid="mock-svg"></svg>' }),
+  },
+}));
+
 vi.mock('./services/api', async () => {
   const actual = await vi.importActual<typeof import('./services/api')>('./services/api');
   return {
@@ -217,5 +224,113 @@ describe('App', () => {
         Reflect.deleteProperty(window, 'scrollY');
       }
     }
+  });
+
+  it('syncs comparison across Navbar, Chat, Git Comparisons, and arc42, preserves view-local state, and handles popstate', async () => {
+    const { container, root } = renderApp();
+    await flushEffects();
+
+    const getNavLinks = () => {
+      const links = Array.from(container.querySelectorAll('header nav a'));
+      return {
+        chat: links.find((link) => link.textContent?.includes('Query Terminal')),
+        diff: links.find((link) => link.textContent?.includes('Git Comparisons')),
+        arc42: links.find((link) => link.textContent?.includes('arc42 Architecture Views')),
+      };
+    };
+
+    const comparisonSelect = container.querySelector(
+      'select[aria-label="Migration comparison"]',
+    ) as HTMLSelectElement | null;
+    expect(comparisonSelect).not.toBeNull();
+
+    // 1. Select catalog-monolith-to-service while on Query Terminal
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      setter?.call(comparisonSelect, 'catalog-monolith-to-service');
+      comparisonSelect?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushEffects();
+
+    expect(window.location.pathname + window.location.search).toBe(
+      '/chat?comparison=catalog-monolith-to-service',
+    );
+    let nav = getNavLinks();
+    expect(nav.chat?.getAttribute('href')).toBe('/chat?comparison=catalog-monolith-to-service');
+    expect(nav.diff?.getAttribute('href')).toBe('/diff?comparison=catalog-monolith-to-service');
+    expect(nav.arc42?.getAttribute('href')).toBe('/arc42?comparison=catalog-monolith-to-service');
+
+    // Verify Git Comparisons reflects catalog-monolith-to-service
+    act(() => {
+      nav.diff?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flushEffects();
+
+    const main = container.querySelector('main');
+    const panels = main ? Array.from(main.children) : [];
+    const diffPanel = panels[1] as HTMLElement | undefined;
+    const arc42Panel = panels[2] as HTMLElement | undefined;
+
+    expect(diffPanel?.className).not.toContain('hidden');
+    expect(diffPanel?.textContent).toContain('Catalog: Monolith → Service (Cross-Repo)');
+    expect(diffPanel?.textContent).toContain('Legacy & Target · Different Repos');
+    expect(diffPanel?.textContent).toContain('legacy-example-monolith');
+    expect(diffPanel?.textContent).toContain('legacy-example-catalog-service');
+
+    // Verify arc42 Architecture Views reflects catalog-monolith-to-service
+    act(() => {
+      nav.arc42?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flushEffects();
+
+    expect(arc42Panel?.className).not.toContain('hidden');
+    expect(arc42Panel?.textContent).toContain('Catalog: Monolith → Service (Cross-Repo)');
+    expect(arc42Panel?.textContent).toContain('Legacy System');
+    expect(arc42Panel?.textContent).toContain('Target System');
+    expect(arc42Panel?.textContent).toContain('legacy-example-monolith');
+    expect(arc42Panel?.textContent).toContain('legacy-example-catalog-service');
+
+    // 2. Select Deployment (7.0) in arc42, switch to Query Terminal, and return
+    const deploymentBtn = Array.from(arc42Panel?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('Deployment (7.0)'),
+    );
+    expect(deploymentBtn).toBeDefined();
+    act(() => {
+      deploymentBtn?.click();
+    });
+    await flushEffects();
+    expect(arc42Panel?.textContent).toContain('Deployment View:');
+
+    act(() => {
+      nav.chat?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flushEffects();
+    expect(panels[0]?.className).not.toContain('hidden');
+    expect(arc42Panel?.className).toContain('hidden');
+
+    act(() => {
+      nav.arc42?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await flushEffects();
+    expect(arc42Panel?.className).not.toContain('hidden');
+    expect(arc42Panel?.textContent).toContain('Deployment View:');
+
+    // 3. Browser Back (popstate) restores previous view/comparison cleanly
+    window.history.replaceState(null, '', '/diff?comparison=step-01-to-step-05');
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await flushEffects();
+
+    nav = getNavLinks();
+    expect(nav.diff?.getAttribute('aria-current')).toBe('page');
+    expect(comparisonSelect?.value).toBe('step-01-to-step-05');
+    expect(nav.chat?.getAttribute('href')).toBe('/chat?comparison=step-01-to-step-05');
+    expect(nav.diff?.getAttribute('href')).toBe('/diff?comparison=step-01-to-step-05');
+    expect(nav.arc42?.getAttribute('href')).toBe('/arc42?comparison=step-01-to-step-05');
+    expect(diffPanel?.className).not.toContain('hidden');
+    expect(diffPanel?.textContent).toContain('step-01 → step-05 (Liberty Baseline)');
+
+    act(() => root.unmount());
   });
 });
