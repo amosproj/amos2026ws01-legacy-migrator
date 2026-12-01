@@ -8,10 +8,10 @@ FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f2998
 
 WORKDIR /app
 
-# The one-shot tester ingestion uses Git against the mounted reference checkout.
+# The tester uses Git to read the reference checkout or fetch it over SSH.
 # hadolint ignore=DL3008
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 # Dependencies first so this layer is cached between source changes.
