@@ -1,24 +1,29 @@
-import React from 'react';
-import { Terminal, Layers, RefreshCw, GitBranch, GitCompare } from 'lucide-react';
+import React, { useState } from 'react';
+import { Terminal, Layers, RefreshCw, GitBranch, GitCompare, ChevronDown } from 'lucide-react';
+import { useComparison } from '../context/comparisonContext';
 import { HealthStatus } from '../services/api';
+import { APP_VIEWS, buildViewHref, isPlainLeftClick } from '../services/viewRouting';
+import type { AppView } from '../types/comparison';
+import { SnapshotSummary } from './common/SnapshotSummary';
 
-interface NavbarProps {
-  activeTab: 'chat' | 'views' | 'diff';
-  onTabChange: (tab: 'chat' | 'views' | 'diff') => void;
-  selectedStep: string;
-  onStepChange: (step: string) => void;
+export interface NavbarProps {
   health: HealthStatus;
   onRefreshHealth: () => void;
 }
 
+const VIEW_ICONS: Record<AppView, React.ComponentType<{ className?: string }>> = {
+  chat: Terminal,
+  diff: GitCompare,
+  arc42: Layers,
+};
+
 export const Navbar: React.FC<NavbarProps> = ({
-  activeTab,
-  onTabChange,
-  selectedStep,
-  onStepChange,
   health,
   onRefreshHealth,
 }) => {
+  const { activeView, comparison, comparisons, selectView, selectComparison } = useComparison();
+  const [showSnapshots, setShowSnapshots] = useState(false);
+
   return (
     <header className="sticky top-0 z-50 border-b border-[#ebebeb] bg-[#fafafa]/90 backdrop-blur-md px-6 py-2.5">
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
@@ -36,62 +41,73 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* View Switcher Tabs */}
-        <div className="flex items-center gap-1 bg-[#ebebeb] p-0.5 rounded-[6px]">
-          <button
-            onClick={() => onTabChange('chat')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-[5px] text-xs font-mono transition-all ${
-              activeTab === 'chat'
-                ? 'bg-[#ffffff] text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                : 'text-[#737373] hover:text-[#171717]'
-            }`}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            <span>Query Terminal</span>
-          </button>
+        <nav aria-label="Views" className="flex flex-wrap items-center gap-1 bg-[#ebebeb] p-0.5 rounded-[6px]">
+          {APP_VIEWS.map((view) => {
+            const Icon = VIEW_ICONS[view.id];
+            const isActive = activeView === view.id;
 
-          <button
-            onClick={() => onTabChange('diff')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-[5px] text-xs font-mono transition-all ${
-              activeTab === 'diff'
-                ? 'bg-[#ffffff] text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                : 'text-[#737373] hover:text-[#171717]'
-            }`}
-          >
-            <GitCompare className="w-3.5 h-3.5" />
-            <span>Git Comparisons</span>
-          </button>
-
-          <button
-            onClick={() => onTabChange('views')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-[5px] text-xs font-mono transition-all ${
-              activeTab === 'views'
-                ? 'bg-[#ffffff] text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                : 'text-[#737373] hover:text-[#171717]'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>arc42 Architecture Views</span>
-          </button>
-        </div>
+            return (
+              <a
+                key={view.id}
+                href={buildViewHref(view.id, comparison.id)}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={(e) => {
+                  if (!isPlainLeftClick(e)) {
+                    return;
+                  }
+                  e.preventDefault();
+                  selectView(view.id);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-[5px] text-xs font-mono transition-all ${
+                  isActive
+                    ? 'bg-[#ffffff] text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                    : 'text-[#737373] hover:text-[#171717]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{view.label}</span>
+              </a>
+            );
+          })}
+        </nav>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-2.5">
-          {/* Step Selector */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Migration Comparison Selector */}
           <div className="flex items-center gap-1.5 text-xs font-mono">
-            <span className="text-[#a3a3a3] text-[11px] hidden sm:inline">Milestone:</span>
+            <span className="text-[#a3a3a3] text-[11px] hidden sm:inline">Comparison:</span>
             <select
-              value={selectedStep}
-              onChange={(e) => onStepChange(e.target.value)}
-              className="bg-[#ffffff] text-[#171717] border border-[#ebebeb] rounded-[5px] px-2 py-1 text-xs focus:ring-1 focus:ring-[#171717] outline-none font-mono"
+              aria-label="Migration comparison"
+              value={comparison.id}
+              onChange={(e) => selectComparison(e.target.value)}
+              className="bg-[#ffffff] text-[#171717] border border-[#ebebeb] rounded-[5px] px-2 py-1 text-xs focus:ring-1 focus:ring-[#171717] outline-none font-mono max-w-[260px]"
             >
-              <option value="step-06">step-06 (Catalog Migrated)</option>
-              <option value="step-05">step-05 (Catalog Strangler Ingress)</option>
-              <option value="step-01">step-01 (Legacy Monolith Baseline)</option>
+              {comparisons.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                </option>
+              ))}
             </select>
           </div>
 
+          {/* Snapshot Inspector Toggle */}
+          <button
+            type="button"
+            aria-expanded={showSnapshots}
+            onClick={() => setShowSnapshots((prev) => !prev)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] border text-[11px] font-mono transition-colors ${
+              showSnapshots
+                ? 'bg-[#171717] text-[#ffffff] border-[#171717]'
+                : 'bg-[#ffffff] text-[#525252] border-[#ebebeb] hover:border-[#171717]'
+            }`}
+          >
+            <span>Snapshots</span>
+            <ChevronDown className={`w-3 h-3 transition-transform ${showSnapshots ? 'rotate-180' : ''}`} />
+          </button>
+
           {/* Connection Status Indicator */}
           <button
+            type="button"
             onClick={onRefreshHealth}
             title={`${health.message} - Click to re-verify`}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-[#ffffff] border border-[#ebebeb] text-[11px] font-mono text-[#525252] hover:border-[#171717] transition-colors"
@@ -117,6 +133,18 @@ export const Navbar: React.FC<NavbarProps> = ({
           </a>
         </div>
       </div>
+
+      {showSnapshots && (
+        <div className="max-w-7xl mx-auto mt-2.5 pt-2.5 border-t border-[#ebebeb]">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <span className="text-xs font-mono font-semibold text-[#171717]">
+              {comparison.title}
+            </span>
+            <span className="text-[11px] text-[#525252]">{comparison.summary}</span>
+          </div>
+          <SnapshotSummary comparison={comparison} compact />
+        </div>
+      )}
     </header>
   );
 };

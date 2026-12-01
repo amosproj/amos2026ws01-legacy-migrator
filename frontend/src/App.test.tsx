@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { checkBackendHealth } from './services/api';
 import { INITIAL_SUGGESTIONS } from './services/mockData';
@@ -11,8 +11,7 @@ vi.mock('./services/api', async () => {
     ...actual,
     checkBackendHealth: vi.fn().mockResolvedValue({
       backendAvailable: false,
-      mcpAvailable: false,
-      graphAvailable: false,
+      model: 'none',
       message: 'Test mock mode',
     }),
   };
@@ -30,8 +29,13 @@ async function flushEffects() {
   await act(async () => {});
 }
 
+beforeEach(() => {
+  window.history.replaceState(null, '', '/');
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
 });
 
 describe('App', () => {
@@ -39,13 +43,34 @@ describe('App', () => {
     const { container, root } = renderApp();
     await flushEffects();
 
+    const main = container.querySelector('main');
+    const panels = main ? Array.from(main.children) : [];
+    expect(panels).toHaveLength(3);
+    expect(panels[0]?.className).not.toContain('hidden');
+    expect(panels[1]?.className).toContain('hidden');
+    expect(panels[2]?.className).toContain('hidden');
+
     expect(container.textContent).toContain('Query Terminal');
-    const diffTab = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Git Comparisons'));
-    act(() => diffTab?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    const diffTab = Array.from(container.querySelectorAll('a')).find((link) => link.textContent?.includes('Git Comparisons'));
+    expect(diffTab).toBeDefined();
+    act(() => {
+      diffTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
+    expect(diffTab?.getAttribute('aria-current')).toBe('page');
+    expect(panels[0]?.className).toContain('hidden');
+    expect(panels[1]?.className).not.toContain('hidden');
+    expect(panels[2]?.className).toContain('hidden');
     expect(container.textContent).toContain('Change explanations');
 
-    const viewsTab = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('arc42 Architecture Views'));
-    act(() => viewsTab?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    const viewsTab = Array.from(container.querySelectorAll('a')).find((link) => link.textContent?.includes('arc42 Architecture Views'));
+    expect(viewsTab).toBeDefined();
+    act(() => {
+      viewsTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
+    expect(viewsTab?.getAttribute('aria-current')).toBe('page');
+    expect(panels[0]?.className).toContain('hidden');
+    expect(panels[1]?.className).toContain('hidden');
+    expect(panels[2]?.className).not.toContain('hidden');
     expect(container.textContent).toContain('Architecture Views');
     expect(checkBackendHealth).toHaveBeenCalled();
     act(() => root.unmount());
@@ -55,6 +80,9 @@ describe('App', () => {
     const { container, root } = renderApp();
     await flushEffects();
 
+    const main = container.querySelector('main');
+    const panels = main ? Array.from(main.children) : [];
+    expect(panels).toHaveLength(3);
     expect(container.textContent).toContain('SunsetTracker');
 
     // Click a suggested query to initiate a conversation
@@ -72,21 +100,122 @@ describe('App', () => {
     expect(container.textContent).toContain(firstSuggestion);
 
     // Navigate to Git Comparisons tab
-    const diffTab = Array.from(container.querySelectorAll('button')).find(
-      (button) => button.textContent?.includes('Git Comparisons')
+    const diffTab = Array.from(container.querySelectorAll('a')).find(
+      (link) => link.textContent?.includes('Git Comparisons')
     );
-    act(() => diffTab?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(diffTab).toBeDefined();
+    act(() => {
+      diffTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
     await flushEffects();
+    expect(panels[0]?.className).toContain('hidden');
+    expect(panels[1]?.className).not.toContain('hidden');
 
     // Navigate back to Query Terminal tab
-    const chatTab = Array.from(container.querySelectorAll('button')).find(
-      (button) => button.textContent?.includes('Query Terminal')
+    const chatTab = Array.from(container.querySelectorAll('a')).find(
+      (link) => link.textContent?.includes('Query Terminal')
     );
-    act(() => chatTab?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(chatTab).toBeDefined();
+    act(() => {
+      chatTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
     await flushEffects();
+    expect(panels[0]?.className).not.toContain('hidden');
 
     // The chat history must still be preserved, not wiped!
     expect(container.textContent).toContain(firstSuggestion);
     act(() => root.unmount());
+  });
+
+  it('boots directly into the view and comparison specified in the URL', async () => {
+    window.history.replaceState(null, '', '/arc42?comparison=catalog-monolith-to-service');
+    const { container, root } = renderApp();
+    await flushEffects();
+
+    const chatLink = Array.from(container.querySelectorAll('a')).find((link) =>
+      link.textContent?.includes('Query Terminal'),
+    );
+    const diffLink = Array.from(container.querySelectorAll('a')).find((link) =>
+      link.textContent?.includes('Git Comparisons'),
+    );
+    const arc42Link = Array.from(container.querySelectorAll('a')).find((link) =>
+      link.textContent?.includes('arc42 Architecture Views'),
+    );
+
+    expect(arc42Link?.getAttribute('aria-current')).toBe('page');
+    expect(chatLink?.getAttribute('aria-current')).toBeNull();
+    expect(diffLink?.getAttribute('aria-current')).toBeNull();
+
+    expect(chatLink?.getAttribute('href')).toBe('/chat?comparison=catalog-monolith-to-service');
+    expect(diffLink?.getAttribute('href')).toBe('/diff?comparison=catalog-monolith-to-service');
+    expect(arc42Link?.getAttribute('href')).toBe('/arc42?comparison=catalog-monolith-to-service');
+
+    const select = container.querySelector(
+      'select[aria-label="Migration comparison"]',
+    ) as HTMLSelectElement | null;
+    expect(select?.value).toBe('catalog-monolith-to-service');
+
+    const main = container.querySelector('main');
+    const panels = main ? Array.from(main.children) : [];
+    expect(panels).toHaveLength(3);
+    expect(panels[0]?.className).toContain('hidden');
+    expect(panels[1]?.className).toContain('hidden');
+    expect(panels[2]?.className).not.toContain('hidden');
+
+    act(() => root.unmount());
+  });
+
+  it('saves and restores window scrollY per view when switching tabs', async () => {
+    const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    let currentScrollY = 0;
+    const originalScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
+    Object.defineProperty(window, 'scrollY', {
+      configurable: true,
+      get: () => currentScrollY,
+    });
+
+    try {
+      const { container, root } = renderApp();
+      await flushEffects();
+
+      currentScrollY = 260;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+
+      const diffTab = Array.from(container.querySelectorAll('a')).find((link) =>
+        link.textContent?.includes('Git Comparisons'),
+      );
+      act(() => {
+        diffTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+      });
+      expect(scrollToSpy).toHaveBeenLastCalledWith(0, 0);
+
+      currentScrollY = 120;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+
+      const chatTab = Array.from(container.querySelectorAll('a')).find((link) =>
+        link.textContent?.includes('Query Terminal'),
+      );
+      act(() => {
+        chatTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+      });
+      expect(scrollToSpy).toHaveBeenLastCalledWith(0, 260);
+
+      act(() => {
+        diffTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+      });
+      expect(scrollToSpy).toHaveBeenLastCalledWith(0, 120);
+
+      act(() => root.unmount());
+    } finally {
+      if (originalScrollY) {
+        Object.defineProperty(window, 'scrollY', originalScrollY);
+      } else {
+        Reflect.deleteProperty(window, 'scrollY');
+      }
+    }
   });
 });
