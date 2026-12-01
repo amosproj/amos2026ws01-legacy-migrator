@@ -10,7 +10,7 @@ Every refactoring ticket has two parts:
    ticket owns, dependencies, how to validate and how risky it is.
 
 Keep the first heading exactly as "## Refactoring work package" so developers,
-agents and scripts/new-work-package.sh can find the comment. Fill in every
+agents and scripts/work_package.py can find the comment. Fill in every
 section and drop these HTML comments before posting.
 
 Posting it:

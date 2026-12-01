@@ -4,9 +4,11 @@ Issue: {{ISSUE_URL}} · Branch: `{{BRANCH}}` · Base: `{{BASE}}`
 
 <!--
 Working state for the developer and coding agents on this ticket.
-Created by scripts/new-work-package.sh. Lives only on the feature branch.
-Move decisions and validation evidence into the PR description, then delete
-this file in the last commit before merging (CI blocks PRs that still contain .work/).
+Created by `python3 scripts/work_package.py start`. Lives only on the feature branch.
+Run `python3 scripts/work_package.py finish` before marking the PR ready for review
+to print Decisions, Validation log and Noticed, out of scope for the PR description
+and remove this file in a signed-off commit (CI warns on Draft PRs and blocks
+ready-for-review PRs that still contain .work/).
 
 Rules for agents:
 - Read this file at the start of every session. "Ticket" holds a copy of the issue

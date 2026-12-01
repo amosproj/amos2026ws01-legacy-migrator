@@ -1,10 +1,17 @@
 name: Work files guard
 
 # Tracking files in .work/ belong to a feature branch only.
-# This check fails a PR into develop or main until the file is removed.
+# Draft PRs get a warning so WIP branches can use CI; ready-for-review PRs
+# into develop or main fail until .work/ is removed.
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - converted_to_draft
     branches:
       - develop
       - main
@@ -20,11 +27,18 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Fail if .work/ contains tracked files
+      - name: Check that .work/ contains no tracked files
+        env:
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           files=$(git ls-files .work)
           if [ -n "$files" ]; then
-            echo "::error::Remove the work package tracking file before merging. Move its decisions and validation log into the PR description first."
+            if [ "$IS_DRAFT" = "true" ]; then
+              echo '::warning::Draft PR still contains .work/ tracking files. Run `python3 scripts/work_package.py finish` (or `python` on Windows) before marking ready for review.'
+              echo "$files"
+              exit 0
+            fi
+            echo '::error::Remove the work package tracking file before merging. Run `python3 scripts/work_package.py finish` (or `python` on Windows) to print the PR handoff summary and remove .work/ in a signed-off commit.'
             echo "$files"
             exit 1
           fi
