@@ -300,6 +300,29 @@ def test_identical_runs_are_unchanged(tmp_path: Path) -> None:
     assert (comparison.files, comparison.symbols, comparison.relationships) == ([], [], [])
 
 
+def test_relationship_only_change_marks_component_modified(tmp_path: Path) -> None:
+    # Same commit, files and symbols in both stages; only one edge differs.
+    runs = []
+    for stage, extra_edge in (("step-a", False), ("step-b", True)):
+        run = RunBuilder(tmp_path, stage, {"alpha": "a1", "beta": "b1"})
+        run.file("alpha", "Main.java", "class Main {}").file("alpha", "Util.java", "class Util {}")
+        run.file("beta", "B.java", "class B {}")
+        main_ = run.symbol("alpha", "Main.java", "Main")
+        util = run.symbol("alpha", "Util.java", "Util")
+        run.symbol("beta", "B.java", "B")
+        if extra_edge:
+            run.relate("CALLS", main_, util)
+        runs.append(run.write())
+
+    comparison = compare_stages(*runs)
+
+    alpha = _component(comparison, "alpha")
+    assert alpha.files.changed == 0 and alpha.symbols.changed == 0
+    assert alpha.relationships.added == 1
+    assert alpha.status is ChangeStatus.MODIFIED
+    assert _component(comparison, "beta").status is ChangeStatus.UNCHANGED
+
+
 def test_missing_run_folder_is_insufficient_data(tmp_path: Path) -> None:
     comparison = compare_stages(_earlier(tmp_path), tmp_path / "step-b" / "missing")
     assert comparison.state == "insufficient_data"

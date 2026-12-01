@@ -6,6 +6,11 @@ relationships changed, with evidence for both sides. Code:
 [`backend/app/stage_compare.py`](../backend/app/stage_compare.py), tests:
 [`backend/tests/test_stage_compare.py`](../backend/tests/test_stage_compare.py).
 
+How runtime relationships (proxy routes, Kafka topics), database access and
+deployment wiring can be extracted for the comparison, with verified expected
+results for step-04d → step-05 → step-06 and the follow-up tickets, is in
+[stage-comparison-research.md](stage-comparison-research.md).
+
 ## Run
 
 From `backend/`:
@@ -53,7 +58,7 @@ moved counts as unchanged.
 
 - **added / removed**: present only in the later / earlier stage.
 - **modified**: file hash changed; symbol in both stages and its file changed;
-  component has any changed file or symbol.
+  component has any changed file, symbol or relationship.
 - **moved**: file or symbol at a new path with identical content.
 - **moved_modified**: file paired by its unique basename but with changed
   content, and the symbols paired inside it.

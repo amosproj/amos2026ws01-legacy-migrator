@@ -667,9 +667,11 @@ def compare_stage_data(earlier: StageData, later: StageData) -> StageComparison:
             )
         )
 
+    # A component also counts as modified when only its relationships changed
+    # (for example an edge resolved differently while every file stayed the same).
     for summary in components.values():
         if summary.status is ChangeStatus.UNCHANGED and (
-            summary.files.changed or summary.symbols.changed
+            summary.files.changed or summary.symbols.changed or summary.relationships.changed
         ):
             summary.status = ChangeStatus.MODIFIED
     result.components = list(components.values())
