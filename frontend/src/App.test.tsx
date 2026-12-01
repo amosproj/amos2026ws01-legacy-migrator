@@ -285,10 +285,8 @@ describe('App', () => {
 
     expect(arc42Panel?.className).not.toContain('hidden');
     expect(arc42Panel?.textContent).toContain('Catalog: Monolith → Service (Cross-Repo)');
-    expect(arc42Panel?.textContent).toContain('Legacy System');
-    expect(arc42Panel?.textContent).toContain('Target System');
-    expect(arc42Panel?.textContent).toContain('legacy-example-monolith');
-    expect(arc42Panel?.textContent).toContain('legacy-example-catalog-service');
+    expect(arc42Panel?.querySelector('[data-testid="snapshot-summary"]')).toBeNull();
+    expect(diffPanel?.querySelector('[data-testid="snapshot-summary"]')).toBeNull();
 
     // 2. Select Deployment (7.0) in arc42, switch to Query Terminal, and return
     const deploymentBtn = Array.from(arc42Panel?.querySelectorAll('button') ?? []).find((btn) =>

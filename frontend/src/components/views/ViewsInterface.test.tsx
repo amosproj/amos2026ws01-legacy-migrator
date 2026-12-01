@@ -82,7 +82,7 @@ afterEach(() => {
 });
 
 describe('ViewsInterface', () => {
-  it('renders synced Legacy and Target snapshot details and updates when comparison changes', async () => {
+  it('renders synced comparison header without duplicating SnapshotSummary and updates when comparison changes', async () => {
     const initial = getComparisonById('step-05-to-step-06');
     const crossRepo = getComparisonById('catalog-monolith-to-service');
 
@@ -90,14 +90,9 @@ describe('ViewsInterface', () => {
     await flushEffects();
 
     expect(container.querySelector('[data-testid="mock-svg"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="snapshot-summary"]')).toBeNull();
     expect(container.textContent).toContain(initial.title);
     expect(container.textContent).toContain(initial.summary);
-    expect(container.textContent).toContain('Legacy System');
-    expect(container.textContent).toContain('Target System');
-    expect(container.textContent).toContain('legacy-example-monolith');
-    expect(container.textContent).toContain('fc150cc6');
-    expect(container.textContent).toContain('legacy-example-catalog-service');
-    expect(container.textContent).toContain('474422cf');
     expect(container.textContent).not.toContain('Migrated to Target');
 
     // Select Deployment (7.0) and zoom in before switching comparisons
@@ -118,18 +113,13 @@ describe('ViewsInterface', () => {
     const diagramWrapper = container.querySelector('[data-testid="arc42-diagram-scroll"] > div') as HTMLElement | null;
     expect(diagramWrapper?.style.transform).toBe('scale(1.15)');
 
-    // Switch comparison and verify snapshot header updates while sub-tab and zoom stay preserved
+    // Switch comparison and verify header updates while sub-tab and zoom stay preserved
     clickButtonByTestId(container, 'switch-catalog');
     await flushEffects();
 
+    expect(container.querySelector('[data-testid="snapshot-summary"]')).toBeNull();
     expect(container.textContent).toContain(crossRepo.title);
     expect(container.textContent).toContain(crossRepo.summary);
-    expect(container.textContent).toContain('monolith@step-05');
-    expect(container.textContent).toContain('catalog-service@step-06');
-    expect(container.textContent).toContain('legacy-example-monolith');
-    expect(container.textContent).toContain('fc150cc6');
-    expect(container.textContent).toContain('legacy-example-catalog-service');
-    expect(container.textContent).toContain('474422cf');
     expect(container.textContent).not.toContain('Migrated to Target');
     expect(container.textContent).toContain('Deployment View:');
     expect(
@@ -162,6 +152,88 @@ describe('ViewsInterface', () => {
     clickButtonByTestId(container, 'view-arc42');
     expect(scrollEl!.scrollTop).toBe(185);
     expect(scrollEl!.scrollLeft).toBe(65);
+
+    act(() => root.unmount());
+  });
+
+  it('maintains independent scroll positions per arc42 sub-view (Context, Building Block, Deployment)', async () => {
+    const { container, root } = renderViewsInterface('step-05-to-step-06');
+    await flushEffects();
+
+    const scrollEl = container.querySelector('[data-testid="arc42-diagram-scroll"]') as HTMLDivElement;
+    const contextBtn = findButtonByText(container, 'Context (3.0)')!;
+    const buildingBlockBtn = findButtonByText(container, 'Building Block (5.0)')!;
+    const deploymentBtn = findButtonByText(container, 'Deployment (7.0)')!;
+
+    // Scroll Building Block (default sub-view)
+    scrollEl.scrollTop = 140;
+    scrollEl.scrollLeft = 25;
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'));
+    });
+
+    // Switch to Deployment: starts at 0,0, then scroll down to bottom
+    act(() => {
+      deploymentBtn.click();
+    });
+    // Simulate browser clamping scroll to 0 while spinner renders
+    scrollEl.scrollTop = 0;
+    scrollEl.scrollLeft = 0;
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'));
+    });
+    await flushEffects();
+
+    expect(scrollEl.scrollTop).toBe(0);
+    expect(scrollEl.scrollLeft).toBe(0);
+
+    scrollEl.scrollTop = 420;
+    scrollEl.scrollLeft = 80;
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'));
+    });
+
+    // Switch to Context: must start at 0,0 instead of inheriting Deployment's bottom scroll
+    act(() => {
+      contextBtn.click();
+    });
+    await flushEffects();
+
+    expect(scrollEl.scrollTop).toBe(0);
+    expect(scrollEl.scrollLeft).toBe(0);
+
+    scrollEl.scrollTop = 60;
+    scrollEl.scrollLeft = 15;
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'));
+    });
+
+    // Returning to Deployment restores Deployment's saved scroll
+    act(() => {
+      deploymentBtn.click();
+    });
+    await flushEffects();
+
+    expect(scrollEl.scrollTop).toBe(420);
+    expect(scrollEl.scrollLeft).toBe(80);
+
+    // Returning to Building Block restores Building Block's saved scroll
+    act(() => {
+      buildingBlockBtn.click();
+    });
+    await flushEffects();
+
+    expect(scrollEl.scrollTop).toBe(140);
+    expect(scrollEl.scrollLeft).toBe(25);
+
+    // Returning to Context restores Context's saved scroll
+    act(() => {
+      contextBtn.click();
+    });
+    await flushEffects();
+
+    expect(scrollEl.scrollTop).toBe(60);
+    expect(scrollEl.scrollLeft).toBe(15);
 
     act(() => root.unmount());
   });

@@ -122,12 +122,8 @@ describe('DiffInterface', () => {
     const { container, root } = renderDiffInterface('step-05-to-step-06');
     await flushEffects();
 
-    const summaryPanel = container.querySelector('[data-testid="snapshot-summary"]');
-    expect(summaryPanel).not.toBeNull();
-    expect(summaryPanel?.textContent).toContain('Legacy System');
-    expect(summaryPanel?.textContent).toContain(comparison56.legacy.label);
-    expect(summaryPanel?.textContent).toContain('Target System');
-    expect(summaryPanel?.textContent).toContain(comparison56.target.label);
+    expect(container.textContent).toContain(comparison56.title);
+    expect(container.querySelector('[data-testid="snapshot-summary"]')).toBeNull();
 
     const componentSelect = container.querySelector(
       'select[aria-label="Component comparison"]',

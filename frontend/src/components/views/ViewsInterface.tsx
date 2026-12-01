@@ -5,7 +5,6 @@ import { useComparison } from '../../context/comparisonContext';
 import { usePreservedScroll } from '../../hooks/usePreservedScroll';
 import { Arc42ViewType } from '../../types/arc42';
 import { MOCK_ARC42_VIEWS } from '../../services/mockData';
-import { SnapshotSummary } from '../common/SnapshotSummary';
 
 // Initialize mermaid with Vercel light theme tokens
 mermaid.initialize({
@@ -33,8 +32,16 @@ export const ViewsInterface: React.FC = () => {
   const [selectedView, setSelectedView] = useState<Arc42ViewType>('building_block');
   const [zoom, setZoom] = useState<number>(1);
   const [svgContent, setSvgContent] = useState<string>('');
-  const [isRendering, setIsRendering] = useState<boolean>(false);
-  const containerRef = usePreservedScroll<HTMLDivElement>(isActive);
+  const [isRendering, setIsRendering] = useState<boolean>(true);
+  const containerRef = usePreservedScroll<HTMLDivElement>(isActive && !isRendering, selectedView);
+
+  const handleSelectView = (nextView: Arc42ViewType) => {
+    if (nextView === selectedView) {
+      return;
+    }
+    setIsRendering(true);
+    setSelectedView(nextView);
+  };
 
   const currentViewMeta = MOCK_ARC42_VIEWS.find((v) => v.id === selectedView) || MOCK_ARC42_VIEWS[0];
 
@@ -77,7 +84,7 @@ export const ViewsInterface: React.FC = () => {
         {/* Tab Switcher */}
         <div className="flex items-center gap-1 bg-[#ebebeb] p-0.5 rounded-[6px]">
           <button
-            onClick={() => setSelectedView('context')}
+            onClick={() => handleSelectView('context')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-[5px] text-xs font-mono transition-all ${
               selectedView === 'context'
                 ? 'bg-[#ffffff] text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
@@ -89,7 +96,7 @@ export const ViewsInterface: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setSelectedView('building_block')}
+            onClick={() => handleSelectView('building_block')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-[5px] text-xs font-mono transition-all ${
               selectedView === 'building_block'
                 ? 'bg-[#ffffff] text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
@@ -101,7 +108,7 @@ export const ViewsInterface: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setSelectedView('deployment')}
+            onClick={() => handleSelectView('deployment')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-[5px] text-xs font-mono transition-all ${
               selectedView === 'deployment'
                 ? 'bg-[#ffffff] text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
@@ -139,10 +146,10 @@ export const ViewsInterface: React.FC = () => {
         </div>
       </div>
 
-      {/* Synced Legacy vs. Target Snapshot Header */}
+      {/* Synced Active Comparison Header */}
       <div
         data-testid="arc42-snapshot-header"
-        className="px-5 py-3 bg-[#fafafa] border-b border-[#ebebeb] space-y-2.5"
+        className="px-5 py-2.5 bg-[#fafafa] border-b border-[#ebebeb]"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-xs font-mono font-semibold text-[#171717]">
@@ -150,7 +157,6 @@ export const ViewsInterface: React.FC = () => {
           </h2>
           <p className="text-[11px] text-[#525252]">{comparison.summary}</p>
         </div>
-        <SnapshotSummary comparison={comparison} compact />
       </div>
 
       {/* Subheader description & legend */}

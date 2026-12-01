@@ -14,7 +14,6 @@ import { pairComparisonMembers } from '../../services/comparisons';
 import { explainDiff } from '../../services/diffApi';
 import type { ComponentComparisonPair, SnapshotMember } from '../../types/comparison';
 import type { DiffExplanation, DiffFile } from '../../types/diff';
-import { SnapshotSummary } from '../common/SnapshotSummary';
 
 interface BadgeStyle {
   label: string;
@@ -179,8 +178,6 @@ export const DiffInterface: React.FC = () => {
           {comparison.title}
         </span>
       </div>
-
-      <SnapshotSummary comparison={comparison} />
 
       {activePair && activePairStatus && (
         <div className="border border-[#ebebeb] bg-[#ffffff] rounded-[6px] p-4 space-y-4">
