@@ -25,6 +25,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 REPOSITORY = "legacy-example-catalog-service"
 STEP = "step-06"
 ROUTE_LINES = {"CategoryResource": 17, "ProductResource": 28}
+ROUTE_CLASS_ENDS = {"CategoryResource": 49, "ProductResource": 100}
 
 
 @pytest.fixture
@@ -181,10 +182,15 @@ def test_chat_uses_the_persisted_catalog_fragments(
     for item in evidence:
         name = Path(item["position"]["path"]).stem
         line = ROUTE_LINES[name]
-        assert item["position"]["startLine"] == item["position"]["endLine"] == line
-        assert item["githubUrl"].endswith(f"/{name}.java#L{line}-L{line}")
+        end = ROUTE_CLASS_ENDS[name]
+        assert item["position"]["startLine"] == line
+        assert item["position"]["endLine"] == end
+        assert item["githubUrl"].endswith(f"/{name}.java#L{line}-L{end}")
         route = name.removesuffix("Resource")
-        assert item["fragment"] == f'@Path("/CustomerOrderServicesWeb/jaxrs/{route}")'
+        lines = item["fragment"].splitlines()
+        assert len(lines) == end - line + 1
+        assert lines[0] == f'@Path("/CustomerOrderServicesWeb/jaxrs/{route}")'
+        assert lines[-1] == "}"
     model_call = complete.await_args
     assert model_call is not None
     assert json.loads(model_call.args[0][-1]["content"]) == {

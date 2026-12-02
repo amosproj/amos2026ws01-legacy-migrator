@@ -12,6 +12,12 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field
 
 from app.graph_schema.models import compute_entity_id, compute_file_id, normalize_path
+from migration_assistant.adapters.outbound.declaration_ranges import (
+    RANGE_EXTRACTOR_VERSION,
+    DeclarationEnds,
+    declaration_end,
+    declaration_end_lines,
+)
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from shared_contracts.records import (
     SCHEMA_VERSION,
@@ -92,6 +98,7 @@ def write_relationship_handoff(
     source_revisions: dict[str, str] = {}
     selected_paths: dict[str, set[str]] = {}
     source_line_counts: dict[tuple[str, str], int] = {}
+    declaration_ends: dict[tuple[str, str], DeclarationEnds] = {}
     with sources_jsonl.open(encoding="utf-8") as handle:
         for line in handle:
             source = json.loads(line)
@@ -108,6 +115,8 @@ def write_relationship_handoff(
             content = source.get("content")
             if isinstance(content, str):
                 source_line_counts[(repo_id, path)] = len(source_lines(content))
+                if ends := declaration_end_lines(path, content):
+                    declaration_ends[(repo_id, path)] = ends
     if not source_revisions:
         raise ValueError("Cannot create relationship handoff from an empty source manifest")
     if not graph_paths:
@@ -138,6 +147,7 @@ def write_relationship_handoff(
         "pipeline": {"name": "graphify-code-ingestion", "version": SCHEMA_VERSION},
         "graphMode": graph_mode,
         "graphify": {"backend": "none", "codeOnly": True, "cluster": False},
+        "declarationRanges": RANGE_EXTRACTOR_VERSION,
         "selectedFiles": [
             {"repoId": repo_id, "paths": sorted(paths)}
             for repo_id, paths in sorted(selected_paths.items())
@@ -167,6 +177,7 @@ def write_relationship_handoff(
             snapshot_id=snapshot_id,
             source_revisions=source_revisions,
             source_line_counts=source_line_counts,
+            declaration_ends=declaration_ends,
             default_repo_id=default_repo_id,
         )
         all_entities.update({fact.record_id: fact for fact in entities})
@@ -286,6 +297,7 @@ def normalize_graphify_facts(
     snapshot_id: str,
     source_revisions: dict[str, str],
     source_line_counts: dict[tuple[str, str], int] | None = None,
+    declaration_ends: dict[tuple[str, str], DeclarationEnds] | None = None,
     default_repo_id: str | None = None,
     extractor_version: str = "unknown",
 ) -> tuple[
@@ -302,6 +314,7 @@ def normalize_graphify_facts(
         extractor_version = str(graph_meta.get("graphify_version", extractor_version))
 
     method_ids = _class_owned_callable_ids(nodes, edges)
+    ends_by_source = declaration_ends or {}
     observations: list[_Observation] = []
     facts: list[
         SymbolObservationFact | ExternalSymbolObservationFact | UnresolvedSymbolObservationFact
@@ -398,6 +411,11 @@ def normalize_graphify_facts(
 
         repo_id, span = location
         path = span.path
+        ends = ends_by_source.get((repo_id, path))
+        if ends is not None and span.start_line == span.end_line:
+            end = declaration_end(ends, span.start_line, kind, name)
+            if end is not None and end > span.end_line:
+                span = span.model_copy(update={"end_line": end})
         qualified_name = str(
             node.get("qualifiedName") or node.get("qualified_name") or f"{path}::{name}::{raw_id}"
         )

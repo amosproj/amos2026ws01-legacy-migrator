@@ -238,6 +238,14 @@ per-component mode, including its existing path-resolution behavior. Its outputs
   configuration, and the deterministic snapshot ID shared by all facts.
 - `relationship-issues.jsonl`: diagnostics with raw edge data, when present.
 
+When Graphify reports one line for a declaration, the handoff writer uses
+Tree-sitter to find the matching declaration in the pinned source file and
+derive its inclusive end line. It keeps Graphify's start line and any existing
+multi-line range. One-line declarations remain valid. Missing grammars,
+ambiguous matches and syntax errors retain the original position. File spans
+and relationship evidence follow the existing rules. The range extractor version
+is included in snapshot identity, so re-ingest a stage to use the new ranges.
+
 The normalizer and serialization use `../shared_contracts/`; the generated schema
 is `../schemas/project-contract.schema.json`. Regenerate it from `backend/` with:
 
