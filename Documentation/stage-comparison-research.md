@@ -401,14 +401,21 @@ same way.
 
 ## 8. Proposed follow-up tickets
 
-| # | Title | Scope | Depends on |
-|---|---|---|---|
-| T1 | Extract runtime wiring into the graph | Ingest umbrella files and `Dockerfile*`; start manifest per stage; parsers for start scripts, compose, nginx, JAX-RS/Quarkus paths, Kafka (3b), datasources and entities (3c); nodes and relationships from section 4 with evidence; tests with the tables of section 6 | – |
-| T2 | Stage comparison on Neo4j, API and frontend | Port `stage_compare.py` rules to queries over two persisted snapshots; add runtime-wiring diff (routes, containers, topics, datastores) once T1 is merged; `GET /compare?earlier=&later=` with structured result, evidence and explicit `insufficient_data`; frontend: stage selection, earlier/later labels, evidence, loading and error states; source storage per section 7 | code part: –; wiring part: T1 |
-| T3 | Generate building-block view and migration matrix | Mapping file (section 5); matrix cells per stage; building-block view L1 coloured by architecture-level change; render with the format chosen in [arc42 view rendering](research-arc42-view-rendering-options/arc42-view-rendering.md); deployment view as stretch | T1, T2 |
+The implementation breakdown, pipeline ownership and ticket dependencies are
+consolidated in the
+[stage comparison pipeline integration plan](stage-comparison-integration-plan.md).
+Its [proposed tickets](stage-comparison-integration-plan.md#4-proposed-tickets)
+cover containerized application ingestion, context wiring, comparison integration
+and one extractor for each topic in sections 3a–3d. Use that plan for the current
+implementation scope rather than maintaining a second ticket list here.
 
-Order: T1 and the code part of T2 can run in parallel; T3 last. The runtime
-view (4) stays out until a flow is chosen with the industry partner.
+For the earlier ticket references retained elsewhere in this research:
+
+- **T1** maps to context wiring and the four topic extractors in the integration
+  plan: tickets 2 and 4–7.
+- **T2** maps to application ingestion and comparison integration: tickets 1 and 3.
+- **T3**, architecture-view generation, remains later work described in section 5.
+  The runtime view still requires a flow chosen with the industry partner.
 
 ## 9. Acceptance criteria of #131
 
