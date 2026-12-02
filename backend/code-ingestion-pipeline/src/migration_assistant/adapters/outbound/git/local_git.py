@@ -1,12 +1,13 @@
 """Git adapter: checks out one stage of the reference source (Issue #17).
 
-The source is a local repository path or an https:// URL. Git is run with
-argument lists only, with hooks disabled. Checkout writes go to the configured
-workspace, which developers should keep separate from the source repository.
+The source is a local repository path, an HTTPS URL or an SSH URL in the
+reference GitHub organisation. Git runs with hooks disabled. Checkout writes go
+to the configured workspace, separate from the source repository.
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,8 +28,10 @@ from migration_assistant.domain.reference_source import ReferenceSourceConfig, i
 
 UMBRELLA_DIR = "legacy-example-stages"
 
-# For an https:// source only the https transport may be used.
 HTTPS_ONLY = ("-c", "protocol.allow=never", "-c", "protocol.https.allow=always")
+SSH_ONLY = ("-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always")
+SSH_REFERENCE_PREFIX = "ssh://git@github.com/legacy-modernization-example/"
+REPOSITORY_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 
 
 class LocalGitAdapter:
@@ -44,11 +47,18 @@ class LocalGitAdapter:
 
         with tempfile.TemporaryDirectory(prefix="empty-hooks-") as hooks:
             git = _Git(hooks)
-            transport = HTTPS_ONLY if url else ()
+            transport = ()
+            if url is not None:
+                transport = SSH_ONLY if url.startswith(SSH_REFERENCE_PREFIX) else HTTPS_ONLY
 
             if umbrella.exists():
                 _require_same_origin(git, umbrella, source, url)
-                git.run(*transport, "fetch", "--tags", "origin", cwd=umbrella)
+                try:
+                    git.run(*transport, "fetch", "--tags", "origin", cwd=umbrella)
+                except CheckoutError as error:
+                    raise CheckoutError(
+                        f"Cannot refresh reference {url or source}: {error}"
+                    ) from error
             else:
                 workspace.mkdir(parents=True, exist_ok=True)
                 git.run(
@@ -120,6 +130,7 @@ class LocalGitAdapter:
         except CheckoutError:
             raise SubmoduleError(f"Submodule '{path}' is not declared in .gitmodules") from None
 
+        repo_id = declared.rstrip("/").rsplit("/", 1)[-1]
         if source is not None:
             # Submodule URLs are relative; point them at the local source copy.
             local_source = source / "components" / name
@@ -128,8 +139,19 @@ class LocalGitAdapter:
             git.run("config", url_key, str(local_source), cwd=umbrella)
             access = ("-c", "protocol.file.allow=always")
         else:
-            # Relative submodule URLs resolve against the https origin.
             access = transport
+            if transport == SSH_ONLY:
+                remote = f"{SSH_REFERENCE_PREFIX}{repo_id}"
+                if not REPOSITORY_NAME.fullmatch(repo_id) or declared not in (
+                    f"../{repo_id}",
+                    remote,
+                ):
+                    raise SubmoduleError(
+                        f"Submodule '{name}' must use a repository in legacy-modernization-example"
+                    )
+                # A cached commit can satisfy 'submodule update' after access is revoked.
+                git.run(*access, "ls-remote", remote, "HEAD", cwd=umbrella)
+                git.run("submodule", "sync", "--", path, cwd=umbrella)
         git.run(*access, "submodule", "update", "--init", "--checkout", "--", path, cwd=umbrella)
 
         component_dir = umbrella / path
@@ -142,7 +164,6 @@ class LocalGitAdapter:
                 f"Submodule '{name}' is at {actual}, but stage.json pins {expected}"
             )
 
-        repo_id = declared.rstrip("/").rsplit("/", 1)[-1]
         return ComponentCheckout(
             repo_id=repo_id,
             ref=f"refs/tags/{tag}",
@@ -192,14 +213,24 @@ def _git_env() -> dict:
 
 
 def _resolve_source(value: str) -> tuple[Path | None, str | None]:
-    """Return (local path, None) for a local repository or (None, url) for an https:// URL."""
+    """Return the local path or the validated remote URL."""
     if is_remote_source(value):
-        parsed = urlparse(value)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-            raise SourceNotFoundError(
-                "Only https:// URLs (without credentials) and local paths are supported as source"
-            )
-        return None, value.rstrip("/")
+        url = value.rstrip("/")
+        if url.startswith(SSH_REFERENCE_PREFIX) and REPOSITORY_NAME.fullmatch(
+            url.removeprefix(SSH_REFERENCE_PREFIX)
+        ):
+            return None, url
+        parsed = urlparse(url)
+        if (
+            parsed.scheme == "https"
+            and parsed.hostname
+            and not (parsed.username or parsed.password)
+        ):
+            return None, url
+        raise SourceNotFoundError(
+            "Use a local path, an HTTPS URL without credentials, or an SSH URL in "
+            "github.com/legacy-modernization-example"
+        )
     source = Path(value).resolve()
     if not source.is_dir():
         raise SourceNotFoundError(f"Source not found: {source}")

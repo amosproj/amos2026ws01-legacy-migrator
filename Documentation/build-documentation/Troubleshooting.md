@@ -21,7 +21,7 @@ Check that Git credentials can read the private repository configured in `backen
 
 ## Windows path errors
 
-The full step-06 `ingest` run hits a filename under `proxy` that Windows does not allow. Use WSL for that run, or use `persist-handoff` with a handoff produced elsewhere. Enable Windows long paths before running pipeline tests.
+The standalone `step-06` ingest hits a filename under `proxy` that Windows cannot store. Use the [tester launcher](../../SETUP.md) for a checkout inside a Linux container, or run the standalone command in WSL. Enable Windows long paths before running pipeline tests.
 
 ## A required port is busy
 

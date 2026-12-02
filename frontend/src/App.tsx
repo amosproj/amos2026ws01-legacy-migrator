@@ -1,20 +1,26 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { LegalNotices } from './components/LegalNotices';
 import { ChatInterface } from './components/chat/ChatInterface';
 import { ViewsInterface } from './components/views/ViewsInterface';
 import { DiffInterface } from './components/diff/DiffInterface';
+import { ComparisonProvider } from './context/ComparisonProvider';
+import { useComparison } from './context/comparisonContext';
 import { checkBackendHealth, HealthStatus } from './services/api';
+import type { AppView } from './types/comparison';
 
-export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'chat' | 'views' | 'diff'>('chat');
+const AppShell: React.FC = () => {
+  const { activeView } = useComparison();
   const [showLegalNotices, setShowLegalNotices] = useState(false);
-  const [selectedStep, setSelectedStep] = useState<string>('step-06');
   const [health, setHealth] = useState<HealthStatus>({
     backendAvailable: false,
     model: 'none',
     message: 'Checking connection...'
   });
+
+  const scrollPositionsRef = useRef<Partial<Record<AppView, number>>>({});
+  const previousViewRef = useRef<AppView | null>(null);
+  const isRestoringScrollRef = useRef(false);
 
   const refreshHealth = async () => {
     const status = await checkBackendHealth();
@@ -43,25 +49,42 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  useLayoutEffect(() => {
+    const previousView = previousViewRef.current;
+    previousViewRef.current = activeView;
+
+    if (previousView !== null && previousView !== activeView) {
+      const targetY = scrollPositionsRef.current[activeView] ?? 0;
+      isRestoringScrollRef.current = true;
+      window.scrollTo(0, targetY);
+      isRestoringScrollRef.current = false;
+    }
+
+    const handleWindowScroll = () => {
+      if (isRestoringScrollRef.current) {
+        return;
+      }
+      scrollPositionsRef.current[activeView] = window.scrollY;
+    };
+
+    window.addEventListener('scroll', handleWindowScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleWindowScroll);
+    };
+  }, [activeView]);
+
   return (
     <div className="min-h-screen bg-[#fafafa] text-[#171717] flex flex-col font-sans">
-      <Navbar
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        selectedStep={selectedStep}
-        onStepChange={setSelectedStep}
-        health={health}
-        onRefreshHealth={refreshHealth}
-      />
+      <Navbar health={health} onRefreshHealth={refreshHealth} />
 
       <main className="flex-1 px-4 sm:px-6 py-5 flex flex-col justify-center">
-        <div className={activeTab === 'chat' ? 'flex flex-col flex-1' : 'hidden'}>
-          <ChatInterface selectedStep={selectedStep} />
+        <div className={activeView === 'chat' ? 'flex flex-col flex-1' : 'hidden'}>
+          <ChatInterface />
         </div>
-        <div className={activeTab === 'diff' ? 'flex flex-col flex-1' : 'hidden'}>
+        <div className={activeView === 'diff' ? 'flex flex-col flex-1' : 'hidden'}>
           <DiffInterface />
         </div>
-        <div className={activeTab === 'views' ? 'flex flex-col flex-1' : 'hidden'}>
+        <div className={activeView === 'arc42' ? 'flex flex-col flex-1' : 'hidden'}>
           <ViewsInterface />
         </div>
       </main>
@@ -74,6 +97,14 @@ export const App: React.FC = () => {
       </footer>
       {showLegalNotices && <LegalNotices onClose={() => setShowLegalNotices(false)} />}
     </div>
+  );
+};
+
+export const App: React.FC = () => {
+  return (
+    <ComparisonProvider>
+      <AppShell />
+    </ComparisonProvider>
   );
 };
 

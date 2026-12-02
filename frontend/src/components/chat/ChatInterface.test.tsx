@@ -1,14 +1,53 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChatInterface } from './ChatInterface';
+import { ComparisonProvider } from '../../context/ComparisonProvider';
+import { useComparison } from '../../context/comparisonContext';
 import * as api from '../../services/api';
+import { getComparisonById } from '../../services/comparisons';
+import { ChatInterface } from './ChatInterface';
 
-function renderChat() {
+function ComparisonControls() {
+  const { activeView, comparison, selectComparison, selectView } = useComparison();
+  return (
+    <div>
+      <output data-testid="test-state">{`${activeView}:${comparison.id}`}</output>
+      <button
+        type="button"
+        data-testid="switch-56"
+        onClick={() => selectComparison('step-05-to-step-06')}
+      >
+        5-to-6
+      </button>
+      <button
+        type="button"
+        data-testid="switch-15"
+        onClick={() => selectComparison('step-01-to-step-05')}
+      >
+        1-to-5
+      </button>
+      <button type="button" data-testid="view-chat" onClick={() => selectView('chat')}>
+        View Chat
+      </button>
+      <button type="button" data-testid="view-diff" onClick={() => selectView('diff')}>
+        View Diff
+      </button>
+    </div>
+  );
+}
+
+function renderChat(comparisonId = 'step-05-to-step-06') {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
-  act(() => root.render(<ChatInterface selectedStep="step-06" />));
+  act(() => {
+    root.render(
+      <ComparisonProvider initialView="chat" initialComparisonId={comparisonId} syncWithUrl={false}>
+        <ComparisonControls />
+        <ChatInterface />
+      </ComparisonProvider>,
+    );
+  });
   return { container, root };
 }
 
@@ -21,6 +60,14 @@ function enterQuery(container: HTMLElement, query: string) {
     setter?.call(textarea, query);
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+}
+
+function clickButtonByTestId(container: HTMLElement, testId: string) {
+  const btn = container.querySelector(`[data-testid="${testId}"]`) as HTMLButtonElement | null;
+  if (!btn) throw new Error(`Button with data-testid="${testId}" was not found.`);
+  act(() => {
+    btn.click();
   });
 }
 
@@ -38,7 +85,7 @@ describe('ChatInterface', () => {
       }),
     );
 
-    const { container } = renderChat();
+    const { container, root } = renderChat();
     expect(container.textContent).toContain('Suggested queries');
 
     enterQuery(container, 'How far along is the migration?');
@@ -60,6 +107,7 @@ describe('ChatInterface', () => {
 
     expect(container.textContent).toContain('The migration is progressing.');
     expect(container.textContent).not.toContain('Source evidence');
+    act(() => root.unmount());
   });
 
   it('shows returned source fragments with pinned links to the reference repository', async () => {
@@ -76,17 +124,20 @@ describe('ChatInterface', () => {
     const source = { position, githubUrl, fragment };
     const events = [
       { type: 'sources', text: JSON.stringify(['llm:mock']) },
-      { type: 'evidence', text: JSON.stringify([
-        source,
-        source,
-        { ...source, githubUrl: githubUrl.replace('#L17-L17', '#L18-L18') },
-        { ...source, githubUrl: githubUrl.replace('github.com', 'github.com.example.org') },
-      ]) },
+      {
+        type: 'evidence',
+        text: JSON.stringify([
+          source,
+          source,
+          { ...source, githubUrl: githubUrl.replace('#L17-L17', '#L18-L18') },
+          { ...source, githubUrl: githubUrl.replace('github.com', 'github.com.example.org') },
+        ]),
+      },
       { type: 'content', text: 'The Category route is in the Catalog service.' },
     ];
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
-      events.map((event) => `${JSON.stringify(event)}\n`).join(''),
-    ));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(events.map((event) => `${JSON.stringify(event)}\n`).join('')),
+    );
 
     const { container, root } = renderChat();
     await act(async () => {
@@ -100,6 +151,201 @@ describe('ChatInterface', () => {
     expect(container.querySelector('pre code')?.textContent).toBe(fragment);
     expect(container.textContent).not.toContain('llm:mock');
     expect(container.textContent).not.toContain('Migrated to Target');
+    act(() => root.unmount());
+  });
+
+  it('displays Legacy System and Target System labels in the header and sends target stepId', async () => {
+    const submitSpy = vi.spyOn(api, 'submitMigrationQuery').mockResolvedValue({
+      answer: 'Answer text',
+      evidence: [],
+      stepId: 'step-06',
+      executionTimeMs: 15,
+      suggestedNextQueries: [],
+    });
+
+    const comp56 = getComparisonById('step-05-to-step-06');
+    const comp15 = getComparisonById('step-01-to-step-05');
+
+    const { container, root } = renderChat('step-05-to-step-06');
+    const header = container.querySelector('[data-testid="chat-session-header"]');
+    expect(header?.textContent).toContain('Legacy System');
+    expect(header?.textContent).toContain(comp56.legacy.label);
+    expect(header?.textContent).toContain('Target System');
+    expect(header?.textContent).toContain(comp56.target.label);
+
+    await act(async () => {
+      enterQuery(container, 'Query under step-06');
+    });
+    expect(submitSpy).toHaveBeenNthCalledWith(
+      1,
+      { query: 'Query under step-06', stepId: 'step-06' },
+      expect.any(Object),
+      expect.any(AbortSignal),
+    );
+
+    clickButtonByTestId(container, 'switch-15');
+    expect(header?.textContent).toContain('Legacy System');
+    expect(header?.textContent).toContain(comp15.legacy.label);
+    expect(header?.textContent).toContain('Target System');
+    expect(header?.textContent).toContain(comp15.target.label);
+
+    await act(async () => {
+      enterQuery(container, 'Query under step-05');
+    });
+    expect(submitSpy).toHaveBeenNthCalledWith(
+      2,
+      { query: 'Query under step-05', stepId: 'step-05' },
+      expect.any(Object),
+      expect.any(AbortSignal),
+    );
+
+    act(() => root.unmount());
+  });
+
+  it('attributes source evidence cards to Target System, Legacy System, or Outside selected snapshots (Review Focus #5)', async () => {
+    const targetEvidence = {
+      position: {
+        repoId: 'legacy-example-catalog-service',
+        path: 'src/main/java/com/ibm/catalog/CategoryResource.java',
+        commitSha: '474422cf156eb9bcce4267578b089a15edcc3733',
+        startLine: 17,
+        endLine: 17,
+      },
+      githubUrl:
+        'https://github.com/legacy-modernization-example/legacy-example-catalog-service/blob/474422cf156eb9bcce4267578b089a15edcc3733/src/main/java/com/ibm/catalog/CategoryResource.java#L17-L17',
+      fragment: '@Path("/CustomerOrderServicesWeb/jaxrs/Category")',
+    };
+    const legacyEvidence = {
+      position: {
+        repoId: 'legacy-example-monolith',
+        path: 'src/main/java/org/pwte/example/resources/CategoryResource.java',
+        commitSha: 'fc150cc6abc1b080dfbc557514cd04299b9d031f',
+        startLine: 10,
+        endLine: 20,
+      },
+      githubUrl:
+        'https://github.com/legacy-modernization-example/legacy-example-monolith/blob/fc150cc6abc1b080dfbc557514cd04299b9d031f/src/main/java/org/pwte/example/resources/CategoryResource.java#L10-L20',
+      fragment: 'public class CategoryResource {}',
+    };
+    const externalEvidence = {
+      position: {
+        repoId: 'legacy-example-monolith',
+        path: 'src/main/java/org/pwte/example/resources/Unpinned.java',
+        commitSha: 'ffffffffffffffffffffffffffffffffffffffff',
+        startLine: 1,
+        endLine: 1,
+      },
+      githubUrl:
+        'https://github.com/legacy-modernization-example/legacy-example-monolith/blob/ffffffffffffffffffffffffffffffffffffffff/src/main/java/org/pwte/example/resources/Unpinned.java#L1-L1',
+      fragment: 'class Unpinned {}',
+    };
+
+    vi.spyOn(api, 'submitMigrationQuery').mockResolvedValue({
+      answer: 'Attributed evidence.',
+      evidence: [targetEvidence, legacyEvidence, externalEvidence],
+      stepId: 'step-06',
+      executionTimeMs: 30,
+      suggestedNextQueries: [],
+    });
+
+    const { container, root } = renderChat('step-05-to-step-06');
+    await act(async () => {
+      enterQuery(container, 'Show evidence origin');
+    });
+
+    expect(container.textContent).toContain('Target System · catalog-service');
+    expect(container.textContent).toContain('Legacy System · monolith');
+    expect(container.textContent).toContain('Outside selected snapshots');
+    expect(container.textContent).not.toContain('Migrated to Target');
+    act(() => root.unmount());
+  });
+
+  it('isolates per-comparison threads and preserves mid-stream responses across comparison switches and resets (Review Focus #3)', async () => {
+    let capturedCallbacks: api.StreamCallbacks | undefined;
+    let resolvePending:
+      | ((value: Awaited<ReturnType<typeof api.submitMigrationQuery>>) => void)
+      | undefined;
+    vi.spyOn(api, 'submitMigrationQuery').mockImplementation(
+      (_req, callbacks) => {
+        capturedCallbacks = callbacks;
+        return new Promise((resolve) => {
+          resolvePending = resolve;
+        });
+      },
+    );
+
+    const { container, root } = renderChat('step-05-to-step-06');
+
+    enterQuery(container, 'Catalog prompt in 5-to-6');
+    expect(container.textContent).toContain('Catalog prompt in 5-to-6');
+    expect(container.textContent).toContain('The LLM is warming up.');
+
+    // Switch to step-01-to-step-05 while query is still pending
+    clickButtonByTestId(container, 'switch-15');
+    expect(container.textContent).not.toContain('Catalog prompt in 5-to-6');
+    expect(container.textContent).not.toContain('The LLM is warming up.');
+    expect(container.textContent).toContain('Suggested queries');
+
+    // Streaming updates for step-05-to-step-06 arrive while viewing step-01-to-step-05
+    act(() => {
+      capturedCallbacks?.onThinking('Inspecting catalog extraction...');
+      capturedCallbacks?.onDelta('Partial catalog answer');
+    });
+    expect(container.textContent).not.toContain('Inspecting catalog extraction...');
+    expect(container.textContent).not.toContain('Partial catalog answer');
+
+    // Reset Session in step-01-to-step-05
+    const resetButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Reset Session'),
+    );
+    expect(resetButton).toBeDefined();
+    act(() => {
+      resetButton?.click();
+    });
+
+    // Resolve the pending query belonging to step-05-to-step-06
+    await act(async () => {
+      resolvePending?.({
+        answer: 'Catalog reply',
+        evidence: [],
+        stepId: 'step-06',
+        executionTimeMs: 42,
+        suggestedNextQueries: [],
+      });
+    });
+
+    // step-01-to-step-05 must remain clean and must not show the step-05-to-step-06 reply
+    expect(container.textContent).not.toContain('Catalog reply');
+    expect(container.textContent).not.toContain('Catalog prompt in 5-to-6');
+
+    // Switch back to step-05-to-step-06: both original prompt and reply are preserved
+    clickButtonByTestId(container, 'switch-56');
+    expect(container.textContent).toContain('Catalog prompt in 5-to-6');
+    expect(container.textContent).toContain('Catalog reply');
+    expect(container.textContent).not.toContain('The LLM is warming up.');
+
+    act(() => root.unmount());
+  });
+
+  it('preserves messages scroll position when switching views away from chat and back (Review Focus #5)', () => {
+    const { container, root } = renderChat('step-05-to-step-06');
+    const scrollContainer = container.querySelector(
+      '[data-testid="chat-messages-scroll"]',
+    ) as HTMLDivElement | null;
+    expect(scrollContainer).not.toBeNull();
+
+    scrollContainer!.scrollTop = 215;
+    act(() => {
+      scrollContainer!.dispatchEvent(new Event('scroll'));
+    });
+
+    clickButtonByTestId(container, 'view-diff');
+    // Simulate CSS hidden resetting scrollTop to 0
+    scrollContainer!.scrollTop = 0;
+
+    clickButtonByTestId(container, 'view-chat');
+    expect(scrollContainer!.scrollTop).toBe(215);
+
     act(() => root.unmount());
   });
 });

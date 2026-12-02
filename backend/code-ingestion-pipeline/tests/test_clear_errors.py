@@ -41,6 +41,8 @@ def test_source_not_found(reference, tmp_path):
     [
         "http://github.com/x/y",
         "ssh://git@github.com/x/y",
+        "ssh://git@other.example/legacy-modernization-example/legacy-example-stages",
+        "ssh://user@github.com/legacy-modernization-example/legacy-example-stages",
         "file:///tmp/x",
         "ext::sh -c id",
         "https://user:secret@github.com/x/y",
@@ -51,8 +53,12 @@ def test_unsupported_source_urls_are_refused(reference, source):
         LocalGitAdapter().checkout(reference.config(source=source))
 
 
-def test_https_source_clones_over_https_only_without_network_in_this_test(reference, monkeypatch):
-    url = "https://github.com/legacy-modernization-example/legacy-example-stages"
+@pytest.mark.parametrize(
+    ("prefix", "transport"),
+    [("https://", "https"), ("ssh://git@", "ssh")],
+)
+def test_remote_source_clone_uses_only_its_transport(reference, monkeypatch, prefix, transport):
+    url = f"{prefix}github.com/legacy-modernization-example/legacy-example-stages"
     commands = []
 
     def fake_run(command, *args, **kwargs):
@@ -66,12 +72,35 @@ def test_https_source_clones_over_https_only_without_network_in_this_test(refere
 
     (clone,) = commands
     assert clone[0] == "git"
-    assert "protocol.allow=never" in clone and "protocol.https.allow=always" in clone
+    assert "protocol.allow=never" in clone and f"protocol.{transport}.allow=always" in clone
     assert any(part.startswith("core.hooksPath=") for part in clone)
     assert "core.longpaths=true" in clone and "core.fsmonitor=false" in clone
     assert clone[clone.index("clone") :][:3] == ["clone", "--no-checkout", "--"]
     assert clone[clone.index("--") + 1] == url
     assert not any("file.allow" in part for part in clone)
+
+
+def test_cached_ssh_component_still_requires_remote_access(reference, monkeypatch):
+    config = reference.config()
+    checkout = LocalGitAdapter().checkout(config)
+    umbrella = checkout.members[0].local_path.parents[1]
+    prefix = "ssh://git@github.com/legacy-modernization-example/"
+    source = f"{prefix}legacy-example-stages"
+    component = f"{prefix}legacy-example-monolith"
+    subprocess.run(["git", "remote", "set-url", "origin", source], cwd=umbrella, check=True)
+    real_run = subprocess.run
+
+    def reject_component(command, *args, **kwargs):
+        if command[-3:] == ["fetch", "--tags", "origin"]:
+            return subprocess.CompletedProcess(command, 0, stdout="")
+        if command[-3:] == ["ls-remote", component, "HEAD"]:
+            raise subprocess.CalledProcessError(128, command, stderr="Repository not found")
+        assert "update" not in command
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", reject_component)
+    with pytest.raises(CheckoutError, match=r"legacy-example-monolith.*Repository not found"):
+        LocalGitAdapter().checkout(config.model_copy(update={"source": source}))
 
 
 def test_workspace_from_another_source_is_not_reused(reference, monkeypatch):

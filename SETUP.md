@@ -1,8 +1,8 @@
 # SunsetTracker tester setup
 
-Use the prebuilt images to run the mid-project demo. Docker runs the import,
-Neo4j, the backend, and the frontend. The host runs Ollama. Python, `uv`,
-Node.js, and npm are only needed for development from source.
+Use the prebuilt images to run the demo. Docker checks out the reference code,
+runs Graphify, imports the graph into Neo4j and starts the app. The host runs
+Ollama. Python, `uv`, Node.js, and npm are only needed for development from source.
 
 ## 1. Install the host tools
 
@@ -21,28 +21,27 @@ The published app images use `linux/amd64`. Docker Desktop uses emulation on
 Apple Silicon. ARM Linux hosts need AMD64 emulation configured separately.
 [Docker multi-platform builds](https://docs.docker.com/build/building/multi-platform/)
 
-## 2. Prepare the reference checkout once
+## 2. Set up GitHub access
 
-The Windows demo uses the bundled `step-06` export. Windows testers can go
-directly to step 3. For fresh ingestion, use a GitHub account with access to
-the reference repositories.
+Use your existing GitHub SSH key and a GitHub account with read access to
+`legacy-example-stages` and its `step-06` component repositories for Catalog,
+DB2, Frontend Dojo, Monolith and Proxy. Check the read permissions with the
+reference organisation if you can open the stage repository but a component fails.
 
-Clone the reference repository **next to** the SunsetTracker checkout. Run
-this from the directory that contains the SunsetTracker checkout.
+On Linux and macOS, the launcher uses a loaded `ssh-agent` when available.
+For example, run `ssh-add ~/.ssh/id_ed25519` once if your agent is running.
+PowerShell uses `$HOME/.ssh/id_ed25519` as a read-only mount for the one-shot
+ingestion container. Bash can use the same key-file route. Set
+`SUNSETTRACKER_SSH_KEY` to the private key's path to select a different key
+or to use a specific key when your agent holds several identities. If the
+file has a passphrase, enter it at the SSH prompt in the launcher terminal.
 
-```sh
-git clone --recurse-submodules https://github.com/legacy-modernization-example/legacy-example-stages.git
-```
-
-For a clone you already have, initialize its submodules if needed.
-
-```sh
-git -C legacy-example-stages submodule update --init --recursive
-```
-
-The launcher reads that checkout and imports the pinned `step-06` revisions.
-Keep the reference checkout in a location Docker Desktop can mount. To use
-another location, pass its path to the launcher.
+With the commands in step 3, Linux containers clone the repositories,
+check the pinned component commits, run Graphify and import the graph into
+Neo4j. The Git checkout stays in the Docker volume
+`sunsettracker-reference-checkout` after shutdown. The next fresh run reuses
+it and verifies remote access again. The volume contains a local copy of the
+reference code on this Docker host.
 
 ## 3. Start from the SunsetTracker repo root
 
@@ -53,16 +52,12 @@ Linux and macOS
 
 ```bash
 ./run-tester.sh
-# With another reference checkout:
-./run-tester.sh "/path/to/legacy-example-stages"
 ```
 
 Windows
 
 ```powershell
 .\run-tester.ps1
-# To rebuild the graph from a reference checkout:
-.\run-tester.ps1 -ReferenceSource "C:\Projects\legacy-example-stages"
 ```
 
 If PowerShell's policy blocks the cloned script, run it in a session with the
@@ -72,10 +67,7 @@ If PowerShell's policy blocks the cloned script, run it in a session with the
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\run-tester.ps1
 ```
 
-The launcher waits for Neo4j and starts the app from the published images after
-loading the graph. On Windows the default loads the saved export without running
-Graphify. Linux, macOS, and Windows with `-ReferenceSource` build the graph from
-the reference checkout. Open <http://localhost:3000> once the frontend starts.
+Open <http://localhost:3000> once the frontend starts.
 Choose `step-06` and ask **Where are the Product and Category endpoints
 implemented in the Catalog service?** Look for source cards for
 `ProductResource.java:28` and `CategoryResource.java:17`.
@@ -84,8 +76,12 @@ The API is on `localhost:8000` and Ollama is on `localhost:11434`. With Docker
 Engine on Linux, the backend uses host networking and Neo4j also listens on
 loopback port `7687`. Set `TESTER_NEO4J_PORT` before launch if that port is used
 by another local database. On Docker Desktop, Neo4j stays on the internal
-Compose network. Stop the launcher with `Ctrl+C`. It removes the containers and
-temporary data volumes it created.
+Compose network. Stop the launcher with `Ctrl+C` to remove its containers and
+temporary data volumes. The persistent Git checkout stays available for the next run.
+
+If you already maintain a complete local reference checkout, you can pass its
+path as the argument to Bash or as `-ReferenceSource` in PowerShell. Initialise
+its selected component submodules before using it.
 
 ## Image tags and troubleshooting
 
@@ -98,8 +94,7 @@ running the launcher. [Container builds and publishing](Documentation/containers
 
 | Symptom | What to check |
 | --- | --- |
-| Windows reports a missing demo export | Update your SunsetTracker checkout to a revision that contains `backend/code-ingestion-pipeline/demo-data/step-06-full`. |
-| Reference checkout or a component is missing | Check the path and run the submodule initialization in step 2. |
+| Reference ingestion reports a GitHub access error | Run `ssh -T git@github.com` to identify the account. Check its read access to the named repository, then select its key if needed. |
 | Image pull is denied | Sign in to GHCR with access to the team's packages and check the selected tag. |
 | Import reports that the Python API or Git is missing | Use a prebuilt backend image that includes the graph pipeline and the tester setup. |
 | A port is already in use | Stop the earlier app on port 3000 or 8000. On Linux, you can select a different Neo4j port using `TESTER_NEO4J_PORT`. |

@@ -1,0 +1,358 @@
+{
+  "schemaVersion": "1.0.0",
+  "title": "Migration-Status Acceptance-Test Baseline Catalogue",
+  "referenceSystem": {
+    "name": "legacy-example-stages",
+    "repository": "https://github.com/legacy-modernization-example/legacy-example-stages",
+    "baselineStage": "step-06",
+    "comparisonStage": "step-05",
+    "stages": {
+      "step-05": {
+        "originSha": "fba9759",
+        "description": "Open Liberty monolith (EAR/EJB) with separated Dojo frontend; catalog-service not yet extracted.",
+        "repositories": {
+          "monolith": "fc150cc",
+          "frontend-dojo": "efe2253",
+          "proxy": "2345af9",
+          "db2": "4f4f3d2"
+        }
+      },
+      "step-06": {
+        "originSha": "842d550",
+        "description": "Catalog bounded context extracted into Quarkus catalog-service; monolith refactored to cloud-native WAR/CDI with Kafka price-update consumer.",
+        "repositories": {
+          "monolith": "73ab85c",
+          "catalog-service": "474422cf156eb9bcce4267578b089a15edcc3733",
+          "frontend-dojo": "3b8b20d",
+          "proxy": "c52d943",
+          "db2": "129ed26"
+        }
+      }
+    }
+  },
+  "questions": [
+    {
+      "id": "AT-Q1",
+      "frRef": "FR-06, FR-07",
+      "groundTruthRef": "Q1",
+      "category": "migration-progress",
+      "question": "How far along is the migration overall and per bounded context?",
+      "requiredInformation": [
+        "List of bounded contexts in the reference system (Catalog, Customer/Order)",
+        "Active target services per bounded context in stage.json",
+        "REST operations served by target vs. monolith",
+        "Database ownership per bounded context (Db2 vs. Postgres)"
+      ],
+      "executableInPrototype": false,
+      "expectedAnswers": {
+        "step-05": {
+          "summary": "0 of 2 bounded contexts extracted. Both Catalog (Category, Product) and Customer/Order (Customer, Address, Order, LineItem) are served by the monolith.",
+          "keyFacts": [
+            "No catalog-service component in stage.json",
+            "12 REST operations across 3 JAX-RS resources in monolith",
+            "6 active Db2 tables owned by monolith"
+          ]
+        },
+        "step-06": {
+          "summary": "1 of 2 bounded contexts extracted. Catalog is served by catalog-service (Quarkus + Postgres); Customer/Order remains 100% in the monolith (Open Liberty + Db2).",
+          "keyFacts": [
+            "catalog-service implements GET /Category, GET /Product, and new PUT /Product/{id}",
+            "Customer/Order remains in monolith with 8 REST operations + /jaxrs/test",
+            "Catalog data stored in Postgres (category, product, productcategory)"
+          ]
+        }
+      },
+      "expectedEvidence": [
+        {
+          "component": "catalog-service",
+          "repoId": "legacy-example-catalog-service",
+          "path": "src/main/java/com/ibm/catalog/CategoryResource.java",
+          "symbol": "CategoryResource",
+          "commitSha": "474422cf156eb9bcce4267578b089a15edcc3733"
+        },
+        {
+          "component": "catalog-service",
+          "repoId": "legacy-example-catalog-service",
+          "path": "src/main/java/com/ibm/catalog/ProductResource.java",
+          "symbol": "ProductResource",
+          "commitSha": "474422cf156eb9bcce4267578b089a15edcc3733"
+        },
+        {
+          "component": "proxy",
+          "repoId": "legacy-example-proxy",
+          "path": "nginx-catalog-native.conf",
+          "symbol": null,
+          "commitSha": "c52d943"
+        }
+      ]
+    },
+    {
+      "id": "AT-Q2",
+      "frRef": "FR-07",
+      "groundTruthRef": "Q2",
+      "category": "target-gaps",
+      "question": "Which legacy features have no target counterpart yet?",
+      "requiredInformation": [
+        "Monolith JAX-RS resources and endpoints still active behind proxy",
+        "Target service endpoints vs. legacy endpoints in the same bounded context",
+        "Proxy route mappings showing unimplemented routes"
+      ],
+      "executableInPrototype": false,
+      "expectedAnswers": {
+        "step-05": {
+          "summary": "All 12 REST operations and both bounded contexts live solely in the monolith; no target backend service exists.",
+          "keyFacts": [
+            "No catalog-service exists",
+            "Customer/Order and Catalog are both in monolith"
+          ]
+        },
+        "step-06": {
+          "summary": "The entire Customer/Order bounded context (8 REST operations) has no target counterpart, and Catalog has two silent endpoint gaps: GET /Category/{id} (404) and GET /Product/{id} (405) are routed to catalog-service by Nginx but not implemented there.",
+          "keyFacts": [
+            "Customer/Order endpoints remain in monolith",
+            "GET /Category/{id} and GET /Product/{id} missing in catalog-service"
+          ]
+        }
+      },
+      "expectedEvidence": [
+        {
+          "component": "catalog-service",
+          "repoId": "legacy-example-catalog-service",
+          "path": "src/main/java/com/ibm/catalog/CategoryResource.java",
+          "symbol": "CategoryResource",
+          "commitSha": "474422cf156eb9bcce4267578b089a15edcc3733"
+        },
+        {
+          "component": "catalog-service",
+          "repoId": "legacy-example-catalog-service",
+          "path": "src/main/java/com/ibm/catalog/ProductResource.java",
+          "symbol": "ProductResource",
+          "commitSha": "474422cf156eb9bcce4267578b089a15edcc3733"
+        },
+        {
+          "component": "proxy",
+          "repoId": "legacy-example-proxy",
+          "path": "nginx-catalog-native.conf",
+          "symbol": null,
+          "commitSha": "c52d943"
+        }
+      ]
+    },
+    {
+      "id": "AT-Q3",
+      "frRef": "FR-07",
+      "groundTruthRef": "Q3",
+      "category": "target-implementation",
+      "question": "Where are the Product and Category endpoints implemented in the Catalog service?",
+      "requiredInformation": [
+        "Class and method symbols in legacy-example-catalog-service",
+        "JAX-RS @Path annotations on resource classes",
+        "Pinned source spans (file path, line range, commit SHA)"
+      ],
+      "executableInPrototype": true,
+      "expectedAnswers": {
+        "step-05": {
+          "summary": "catalog-service does not exist in step-05; Product and Category endpoints are still served from the monolith.",
+          "keyFacts": [
+            "step-05 has no legacy-example-catalog-service snapshot"
+          ]
+        },
+        "step-06": {
+          "summary": "The Catalog endpoints are implemented in CategoryResource.java and ProductResource.java in legacy-example-catalog-service.",
+          "keyFacts": [
+            "CategoryResource at @Path(\"/CustomerOrderServicesWeb/jaxrs/Category\") on line 17",
+            "ProductResource at @Path(\"/CustomerOrderServicesWeb/jaxrs/Product\") on line 28"
+          ]
+        }
+      },
+      "expectedEvidence": [
+        {
+          "component": "catalog-service",
+          "repoId": "legacy-example-catalog-service",
+          "path": "src/main/java/com/ibm/catalog/CategoryResource.java",
+          "symbol": "CategoryResource",
+          "startLine": 17,
+          "endLine": 17,
+          "expectedFragment": "@Path(\"/CustomerOrderServicesWeb/jaxrs/Category\")",
+          "commitSha": "474422cf156eb9bcce4267578b089a15edcc3733"
+        },
+        {
+          "component": "catalog-service",
+          "repoId": "legacy-example-catalog-service",
+          "path": "src/main/java/com/ibm/catalog/ProductResource.java",
+          "symbol": "ProductResource",
+          "startLine": 28,
+          "endLine": 28,
+          "expectedFragment": "@Path(\"/CustomerOrderServicesWeb/jaxrs/Product\")",
+          "commitSha": "474422cf156eb9bcce4267578b089a15edcc3733"
+        }
+      ]
+    },
+    {
+      "id": "AT-Q4",
+      "frRef": "FR-06",
+      "groundTruthRef": "Q4",
+      "category": "decommissioned-legacy",
+      "question": "Which parts of the legacy system have already been switched off or made unreachable?",
+      "requiredInformation": [
+        "Proxy route rules redirecting paths away from monolith",
+        "Monolith resources still present in code but unreachable via proxy",
+        "Unreferenced database tables and frozen legacy copies"
+      ],
+      "executableInPrototype": false,
+      "expectedAnswers": {
+        "step-05": {
+          "summary": "All 3 monolith JAX-RS resources are still reachable via the proxy. Only 5 unused Db2 tables and the frozen backend copy in frontend-dojo are inactive.",
+          "keyFacts": [
+            "Monolith CategoryResource and ProductResource are actively routed",
+            "5 unused Db2 tables: FAVORITES, SHIPPING_ADDRESS, CREDIT_INFO, ORDER_REC, CONTACT_NUMBERS"
+          ]
+        },
+        "step-06": {
+          "summary": "In addition to the 5 unused Db2 tables and frozen frontend-dojo backend, the monolith's CategoryResource, ProductResource, and ProductSearchService* are now unreachable through proxy-nginx because /Category and /Product traffic routes to catalog-service.",
+          "keyFacts": [
+            "proxy-nginx routes /CustomerOrderServicesWeb/jaxrs/Category and /Product to storefront-catalog:8082",
+            "Monolith CategoryResource and ProductResource remain in code as unreachable dead code behind proxy"
+          ]
+        }
+      },
+      "expectedEvidence": [
+        {
+          "component": "proxy",
+          "repoId": "legacy-example-proxy",
+          "path": "nginx-catalog-native.conf",
+          "symbol": null,
+          "commitSha": "c52d943"
+        },
+        {
+          "component": "monolith",
+          "repoId": "legacy-example-monolith",
+          "path": "src/main/java/com/ibm/ws/jaxrs/CategoryResource.java",
+          "symbol": "CategoryResource",
+          "commitSha": "73ab85c"
+        }
+      ]
+    },
+    {
+      "id": "AT-Q5",
+      "frRef": "FR-08",
+      "groundTruthRef": "Q5",
+      "category": "legacy-target-coupling",
+      "question": "Which legacy and target components remain coupled through shared tables, messaging routes, or direct calls?",
+      "requiredInformation": [
+        "Proxy path routing configuration",
+        "Kafka topic producers and consumers across monolith and catalog-service",
+        "Shared or duplicated database tables (Db2 vs. Postgres)",
+        "Direct HTTP or RPC calls between services"
+      ],
+      "executableInPrototype": false,
+      "expectedAnswers": {
+        "step-05": {
+          "summary": "Proxy routes / to frontend-dojo and /CustomerOrderServicesWeb/jaxrs/ to monolith; no target backend service exists to couple with.",
+          "keyFacts": [
+            "No Kafka coupling active",
+            "Single Db2 database owned by monolith"
+          ]
+        },
+        "step-06": {
+          "summary": "Coupling exists via (1) Nginx proxy path splitting, (2) Kafka topic product-price-updated (catalog-service publishes productId#newPrice, monolith consumes via ProductPriceChanged), and (3) duplicated PRODUCT/CATEGORY/PROD_CAT tables in Db2 because LineItem references Product. There are no direct HTTP calls between catalog-service and monolith.",
+          "keyFacts": [
+            "Kafka topic product-price-updated connects ProductResource.sendMessageToKafka() to monolith ProductPriceChanged",
+            "Duplicated PRODUCT, CATEGORY, PROD_CAT tables in Db2",
+            "No direct service-to-service HTTP calls"
+          ]
+        }
+      },
+      "expectedEvidence": [
+        {
+          "component": "catalog-service",
+          "repoId": "legacy-example-catalog-service",
+          "path": "src/main/java/com/ibm/catalog/ProductResource.java",
+          "symbol": ".sendMessageToKafka()",
+          "startLine": 91,
+          "endLine": 91,
+          "commitSha": "474422cf156eb9bcce4267578b089a15edcc3733"
+        },
+        {
+          "component": "monolith",
+          "repoId": "legacy-example-monolith",
+          "path": "src/main/java/com/ibm/ws/kafka/ProductPriceChanged.java",
+          "symbol": "ProductPriceChanged",
+          "commitSha": "73ab85c"
+        },
+        {
+          "component": "proxy",
+          "repoId": "legacy-example-proxy",
+          "path": "nginx-catalog-native.conf",
+          "symbol": null,
+          "commitSha": "c52d943"
+        }
+      ]
+    },
+    {
+      "id": "AT-Q6",
+      "frRef": "FR-09",
+      "groundTruthRef": "Q8",
+      "category": "decommissioning-candidates",
+      "question": "Which legacy components or tables are plausible next decommissioning candidates?",
+      "requiredInformation": [
+        "Legacy resources made unreachable by proxy routing",
+        "Database tables duplicated in target service without active monolith writes",
+        "Unused legacy tables and leftover EJB/test stubs"
+      ],
+      "executableInPrototype": false,
+      "expectedAnswers": {
+        "step-05": {
+          "summary": "5 unused Db2 tables, the 166-file frozen Java EE copy in frontend-dojo, and the random +10 price stub in CustomerOrderServicesImpl.",
+          "keyFacts": [
+            "Catalog resources are still active in step-05 and cannot be decommissioned yet"
+          ]
+        },
+        "step-06": {
+          "summary": "Unreachable monolith classes (CategoryResource, ProductResource, ProductSearchService*, Category, CategoryDoesNotExist), duplicated Db2 tables (CATEGORY, PROD_CAT, and PRODUCT once LineItem decouples), the 5 unused Db2 tables, and leftover @EJB / /jaxrs/test stubs.",
+          "keyFacts": [
+            "Monolith CategoryResource and ProductResource are unreachable via proxy",
+            "Db2 CATEGORY and PROD_CAT are superseded by Postgres in catalog-service"
+          ]
+        }
+      },
+      "expectedEvidence": [
+        {
+          "component": "monolith",
+          "repoId": "legacy-example-monolith",
+          "path": "src/main/java/com/ibm/ws/jaxrs/CategoryResource.java",
+          "symbol": "CategoryResource",
+          "commitSha": "73ab85c"
+        },
+        {
+          "component": "monolith",
+          "repoId": "legacy-example-monolith",
+          "path": "src/main/java/com/ibm/ws/jaxrs/ProductResource.java",
+          "symbol": "ProductResource",
+          "commitSha": "73ab85c"
+        }
+      ]
+    }
+  ],
+  "stageComparisonScenarios": [
+    {
+      "id": "CMP-STEP05-TO-STEP06-CATALOG",
+      "title": "Compare Catalog Bounded Context Extraction (step-05 vs step-06)",
+      "fromStage": "step-05",
+      "toStage": "step-06",
+      "questionId": "AT-Q3",
+      "question": "Where are the Product and Category endpoints implemented in the Catalog service?",
+      "expectedDelta": {
+        "fromStageOutcome": "stage_not_loaded_or_absent",
+        "toStageOutcome": "evidence_found",
+        "addedComponent": "legacy-example-catalog-service",
+        "addedSymbols": [
+          "CategoryResource",
+          "ProductResource"
+        ],
+        "expectedEvidenceCount": 2,
+        "architecturalChange": "Catalog bounded context extracted from monolith into Quarkus catalog-service; proxy routes /Category and /Product to storefront-catalog:8082."
+      }
+    }
+  ]
+}

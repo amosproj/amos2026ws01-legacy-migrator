@@ -7,8 +7,8 @@ dependencies, queryable in natural language and visualized as arc42 views.
 ## Try the mid-project demo
 
 Follow the [tester setup](SETUP.md) to start the app from prebuilt images with
-one command. The launcher loads `step-06` into Neo4j, then serves the migration
-chat at <http://localhost:3000>.
+one command. Docker fetches and analyses the pinned `step-06` reference code,
+loads the graph into Neo4j, and serves the chat at <http://localhost:3000>.
 
 ## Develop from source
 
