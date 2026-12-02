@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Clock, FileCheck2, ChevronDown, ChevronUp, ChevronRight, BrainCircuit } from 'lucide-react';
+import { useComparison } from '../../context/comparisonContext';
+import { resolveEvidenceOrigin } from '../../services/comparisons';
 import { ChatMessage as ChatMessageType } from '../../types/chat';
 import { SourceEvidenceCard } from './SourceEvidenceCard';
 
@@ -9,6 +11,7 @@ interface ChatMessageProps {
 }
 
 export const ChatMessage: React.FC<ChatMessageProps> = ({ message, onToggleThinking }) => {
+  const { comparison } = useComparison();
   const isUser = message.role === 'user';
   const [showEvidence, setShowEvidence] = useState<boolean>(true);
 
@@ -165,7 +168,11 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, onToggleThink
             {showEvidence && (
               <div className="mt-2.5 space-y-2">
                 {message.evidence.map((ev) => (
-                  <SourceEvidenceCard key={ev.githubUrl} evidence={ev} />
+                  <SourceEvidenceCard
+                    key={ev.githubUrl}
+                    evidence={ev}
+                    originMatch={resolveEvidenceOrigin(ev, comparison)}
+                  />
                 ))}
               </div>
             )}

@@ -1,136 +1,213 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Send, Trash2, AlertCircle, Square } from 'lucide-react';
+import { useComparison } from '../../context/comparisonContext';
+import { usePreservedScroll } from '../../hooks/usePreservedScroll';
+import { submitMigrationQuery } from '../../services/api';
+import { getComparisonById } from '../../services/comparisons';
+import { INITIAL_SUGGESTIONS } from '../../services/mockData';
 import { ChatMessage as ChatMessageType } from '../../types/chat';
+import type { MigrationComparison } from '../../types/comparison';
 import { ChatMessageList } from './ChatMessageList';
 import { ChatLoadingState } from './ChatLoadingState';
 import { SuggestedQueries } from './SuggestedQueries';
-import { submitMigrationQuery } from '../../services/api';
-import { INITIAL_SUGGESTIONS } from '../../services/mockData';
 
-interface ChatInterfaceProps {
-  selectedStep: string;
+interface ChatThreadState {
+  messages: ChatMessageType[];
+  input: string;
+  isLoading: boolean;
+  error: string | null;
 }
 
-export const ChatInterface: React.FC<ChatInterfaceProps> = ({ selectedStep }) => {
-  const [messages, setMessages] = useState<ChatMessageType[]>([
-    {
-      id: 'welcome-1',
-      role: 'assistant',
-      content: `Welcome to **SunsetTracker** · Legacy Migration Knowledge Base.
-Ask about the legacy system and its migration. When source evidence is available, its GitHub links appear below the answer.`,
-      timestamp: 'Just now',
-      suggestedNextQueries: INITIAL_SUGGESTIONS
-    }
-  ]);
-  const [input, setInput] = useState<string>('');
-  const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+function createInitialThread(comparison: MigrationComparison, isReset = false): ChatThreadState {
+  const content = isReset
+    ? `Session reset for **${comparison.title}** (\`${comparison.target.stepId}\`). What migration question would you like to investigate?`
+    : `Welcome to **SunsetTracker** · ${comparison.title}.
+Ask about the legacy system (${comparison.legacy.label}) and target system (${comparison.target.label}). When source evidence is available, its GitHub links and system origin appear below the answer.`;
+
+  return {
+    messages: [
+      {
+        id: isReset ? `welcome-${comparison.id}-${Date.now()}` : `welcome-${comparison.id}`,
+        role: 'assistant',
+        content,
+        timestamp: isReset
+          ? new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : 'Just now',
+        suggestedNextQueries: INITIAL_SUGGESTIONS,
+      },
+    ],
+    input: '',
+    isLoading: false,
+    error: null,
+  };
+}
+
+export const ChatInterface: React.FC = () => {
+  const { activeView, comparison } = useComparison();
+  const isActive = activeView === 'chat';
+
+  const [threads, setThreads] = useState<Record<string, ChatThreadState>>(() => ({
+    [comparison.id]: createInitialThread(comparison),
+  }));
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const abortControllersRef = useRef<Record<string, AbortController | null>>({});
+  const messageSeqRef = useRef<number>(0);
+  const activeComparisonIdRef = useRef<string>(comparison.id);
+  const isActiveRef = useRef<boolean>(isActive);
+
+  useEffect(() => {
+    activeComparisonIdRef.current = comparison.id;
+    isActiveRef.current = isActive;
+  }, [comparison.id, isActive]);
+
+  useEffect(() => {
+    const controllers = abortControllersRef.current;
+    return () => {
+      Object.values(controllers).forEach((controller) => controller?.abort());
+    };
+  }, []);
+
+  const messagesScrollRef = usePreservedScroll<HTMLDivElement>(isActive, comparison.id);
+  const currentThread = threads[comparison.id] ?? createInitialThread(comparison);
+
+  const updateThread = (
+    targetComparisonId: string,
+    updater: (thread: ChatThreadState) => ChatThreadState,
+  ) => {
+    setThreads((prev) => {
+      const existing =
+        prev[targetComparisonId] ?? createInitialThread(getComparisonById(targetComparisonId));
+      return {
+        ...prev,
+        [targetComparisonId]: updater(existing),
+      };
+    });
+  };
+
+  const updateThreadMessage = (
+    targetComparisonId: string,
+    messageId: string,
+    updater: (message: ChatMessageType) => ChatMessageType,
+  ) => {
+    updateThread(targetComparisonId, (thread) => ({
+      ...thread,
+      messages: thread.messages.map((m) => (m.id === messageId ? updater(m) : m)),
+    }));
+  };
 
   const handleStop = () => {
-    abortControllerRef.current?.abort();
+    abortControllersRef.current[comparison.id]?.abort();
   };
 
   const toggleThinking = (id: string) => {
-    setMessages((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, isThinkingOpen: !m.isThinkingOpen } : m))
-    );
+    updateThreadMessage(comparison.id, id, (m) => ({
+      ...m,
+      isThinkingOpen: !m.isThinkingOpen,
+    }));
   };
 
   const handleSend = async (queryText?: string) => {
-    const textToSend = (queryText || input).trim();
-    if (!textToSend || isLoading) return;
+    const targetComparison = comparison;
+    const targetComparisonId = targetComparison.id;
+    const targetThread = threads[targetComparisonId] ?? createInitialThread(targetComparison);
+    const textToSend = (queryText ?? targetThread.input).trim();
+    if (!textToSend || targetThread.isLoading) return;
 
-    setError(null);
-    setInput('');
+    const seq = ++messageSeqRef.current;
+    const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     const userMessage: ChatMessageType = {
-      id: `usr-${Date.now()}`,
+      id: `usr-${targetComparisonId}-${Date.now()}-${seq}`,
       role: 'user',
       content: textToSend,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: nowLabel,
     };
 
-    const assistantId = `asst-${Date.now()}`;
+    const assistantId = `asst-${targetComparisonId}-${Date.now()}-${seq}`;
     const streamingMessage: ChatMessageType = {
       id: assistantId,
       role: 'assistant',
       content: '',
       thinking: '',
       isThinkingOpen: false,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: nowLabel,
       status: 'streaming',
     };
 
-    setMessages((prev) => [...prev, userMessage, streamingMessage]);
-    setIsLoading(true);
+    updateThread(targetComparisonId, (thread) => ({
+      ...thread,
+      input: '',
+      error: null,
+      isLoading: true,
+      messages: [...thread.messages, userMessage, streamingMessage],
+    }));
 
     const controller = new AbortController();
-    abortControllerRef.current = controller;
+    abortControllersRef.current[targetComparisonId] = controller;
 
     try {
       const response = await submitMigrationQuery(
-        { query: textToSend, stepId: selectedStep },
+        { query: textToSend, stepId: targetComparison.target.stepId },
         {
           onDelta: (text) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, content: m.content + text, isThinkingOpen: false }
-                  : m
-              )
-            );
+            if (abortControllersRef.current[targetComparisonId] !== controller) return;
+            updateThreadMessage(targetComparisonId, assistantId, (m) => ({
+              ...m,
+              content: m.content + text,
+              isThinkingOpen: false,
+            }));
           },
           onThinking: (text) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      thinking: (m.thinking ?? '') + text,
-                      isThinkingOpen: true,
-                    }
-                  : m
-              )
-            );
+            if (abortControllersRef.current[targetComparisonId] !== controller) return;
+            updateThreadMessage(targetComparisonId, assistantId, (m) => ({
+              ...m,
+              thinking: (m.thinking ?? '') + text,
+              isThinkingOpen: true,
+            }));
           },
         },
         controller.signal,
       );
 
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                content: response.answer,
-                thinking: response.thinking,
-                isThinkingOpen: false,
-                evidence: response.evidence,
-                executionTimeMs: response.executionTimeMs,
-                suggestedNextQueries: response.suggestedNextQueries,
-                status: 'done',
-              }
-            : m
-        )
-      );
+      if (abortControllersRef.current[targetComparisonId] !== controller) return;
+      updateThreadMessage(targetComparisonId, assistantId, (m) => ({
+        ...m,
+        content: response.answer,
+        thinking: response.thinking,
+        isThinkingOpen: false,
+        evidence: response.evidence,
+        executionTimeMs: response.executionTimeMs,
+        suggestedNextQueries: response.suggestedNextQueries,
+        status: 'done',
+      }));
     } catch (err: unknown) {
+      if (abortControllersRef.current[targetComparisonId] !== controller) return;
       if (err instanceof DOMException && err.name === 'AbortError') {
         // User cancelled: keep the partial answer, mark as done.
-        setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, status: 'done' } : m))
-        );
+        updateThreadMessage(targetComparisonId, assistantId, (m) => ({
+          ...m,
+          status: 'done',
+        }));
       } else {
         const msg = err instanceof Error ? err.message : 'Query execution failed';
-        setError(msg);
-        setMessages((prev) => prev.filter((m) => m.id !== assistantId));
+        updateThread(targetComparisonId, (thread) => ({
+          ...thread,
+          error: msg,
+          messages: thread.messages.filter((m) => m.id !== assistantId),
+        }));
       }
     } finally {
-      abortControllerRef.current = null;
-      setIsLoading(false);
-      textareaRef.current?.focus();
+      if (abortControllersRef.current[targetComparisonId] === controller) {
+        abortControllersRef.current[targetComparisonId] = null;
+        updateThread(targetComparisonId, (thread) => ({
+          ...thread,
+          isLoading: false,
+        }));
+        if (isActiveRef.current && activeComparisonIdRef.current === targetComparisonId) {
+          textareaRef.current?.focus();
+        }
+      }
     }
   };
 
@@ -142,39 +219,50 @@ Ask about the legacy system and its migration. When source evidence is available
   };
 
   const clearChat = () => {
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        role: 'assistant',
-        content: `Session reset for milestone **${selectedStep}**. What migration question would you like to investigate?`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        suggestedNextQueries: INITIAL_SUGGESTIONS
-      }
-    ]);
-    setError(null);
+    const targetComparisonId = comparison.id;
+    abortControllersRef.current[targetComparisonId]?.abort();
+    abortControllersRef.current[targetComparisonId] = null;
+    setThreads((prev) => ({
+      ...prev,
+      [targetComparisonId]: createInitialThread(comparison, true),
+    }));
   };
 
-  const hasUserMessage = messages.some((message) => message.role === 'user');
-  const latestSuggestions = messages[messages.length - 1]?.suggestedNextQueries || INITIAL_SUGGESTIONS;
+  const hasUserMessage = currentThread.messages.some((message) => message.role === 'user');
+  const latestSuggestions =
+    currentThread.messages[currentThread.messages.length - 1]?.suggestedNextQueries ||
+    INITIAL_SUGGESTIONS;
 
   return (
     <div className="flex flex-col h-[calc(100vh-7rem)] max-w-5xl mx-auto w-full bg-[#ffffff] border border-[#ebebeb] rounded-[6px] shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden">
       {/* Session Breadcrumb Header */}
-      <div className="flex items-center justify-between px-5 py-1.5 border-b border-[#ebebeb] bg-[#fafafa]">
-        <div className="flex items-center gap-2 text-xs font-mono text-[#737373]">
+      <div
+        data-testid="chat-session-header"
+        className="flex flex-wrap items-center justify-between gap-2 px-5 py-2 border-b border-[#ebebeb] bg-[#fafafa]"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[#737373] min-w-0">
           <span className="text-[#171717] font-semibold">sunset-tracker</span>
           <span>/</span>
           <span>query-session</span>
           <span>/</span>
-          <span className="text-[#0969da] font-medium bg-[#eff6ff] border border-[#bfdbfe] px-1.5 py-0.5 rounded-[3px]">
-            {selectedStep}
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border bg-[#f5f5f5] text-[#525252] border-[#e5e5e5] text-[11px]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#737373]" />
+            <span className="font-semibold text-[#171717]">Legacy System:</span>
+            <span>{comparison.legacy.label}</span>
+          </span>
+          <span className="text-[#a3a3a3]">→</span>
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border bg-[#eff6ff] text-[#1e40af] border-[#bfdbfe] text-[11px]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#2563eb]" />
+            <span className="font-semibold">Target System:</span>
+            <span>{comparison.target.label}</span>
           </span>
         </div>
 
         <button
+          type="button"
           onClick={clearChat}
           title="Reset session history"
-          className="flex items-center gap-1.5 text-xs font-mono text-[#737373] hover:text-[#171717] px-2 py-1 rounded-[4px] hover:bg-[#ebebeb] transition-colors"
+          className="flex items-center gap-1.5 text-xs font-mono text-[#737373] hover:text-[#171717] px-2 py-1 rounded-[4px] hover:bg-[#ebebeb] transition-colors shrink-0"
         >
           <Trash2 className="w-3.5 h-3.5" />
           <span>Reset Session</span>
@@ -182,15 +270,19 @@ Ask about the legacy system and its migration. When source evidence is available
       </div>
 
       {/* Messages Scroll Container */}
-      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-2 bg-[#fafafa]">
-        <ChatMessageList messages={messages} onToggleThinking={toggleThinking} />
+      <div
+        ref={messagesScrollRef}
+        data-testid="chat-messages-scroll"
+        className="flex-1 overflow-y-auto px-6 py-4 space-y-2 bg-[#fafafa]"
+      >
+        <ChatMessageList messages={currentThread.messages} onToggleThinking={toggleThinking} />
 
-        {isLoading && <ChatLoadingState />}
+        {currentThread.isLoading && <ChatLoadingState />}
 
-        {error && (
+        {currentThread.error && (
           <div className="flex items-center gap-2.5 p-3 bg-[#fef2f2] border border-[#fecaca] rounded-[6px] text-xs font-mono text-[#991b1b] my-2">
             <AlertCircle className="w-4 h-4 shrink-0 text-[#dc2626]" />
-            <span>{error}</span>
+            <span>{currentThread.error}</span>
           </div>
         )}
       </div>
@@ -201,7 +293,7 @@ Ask about the legacy system and its migration. When source evidence is available
           <SuggestedQueries
             queries={latestSuggestions}
             onSelect={(q) => handleSend(q)}
-            disabled={isLoading}
+            disabled={currentThread.isLoading}
           />
         )}
 
@@ -209,8 +301,15 @@ Ask about the legacy system and its migration. When source evidence is available
           <textarea
             ref={textareaRef}
             rows={2}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
+            value={currentThread.input}
+            onChange={(e) => {
+              const nextInput = e.target.value;
+              const targetComparisonId = comparison.id;
+              updateThread(targetComparisonId, (thread) => ({
+                ...thread,
+                input: nextInput,
+              }));
+            }}
             onKeyDown={handleKeyDown}
             placeholder="Ask about legacy decommissioning, target service implementation, or database table coupling..."
             className="w-full bg-transparent px-2 py-1 text-sm text-[#171717] placeholder:text-[#a3a3a3] outline-none resize-none min-h-[44px] max-h-32 font-sans"
@@ -224,15 +323,16 @@ Ask about the legacy system and its migration. When source evidence is available
             </div>
 
             <button
-              onClick={() => (isLoading ? handleStop() : handleSend())}
-              disabled={!isLoading && !input.trim()}
+              type="button"
+              onClick={() => (currentThread.isLoading ? handleStop() : handleSend())}
+              disabled={!currentThread.isLoading && !currentThread.input.trim()}
               className={`h-8 px-4 font-medium text-xs font-sans rounded-[6px] flex items-center justify-center gap-1.5 transition-all disabled:opacity-30 disabled:cursor-not-allowed shrink-0 ${
-                isLoading
+                currentThread.isLoading
                   ? 'bg-[#dc2626] hover:bg-[#b91c1c] text-[#ffffff]'
                   : 'bg-[#171717] hover:bg-[#333333] text-[#ffffff]'
               }`}
             >
-              {isLoading ? (
+              {currentThread.isLoading ? (
                 <>
                   <Square className="w-3 h-3 text-[#ffffff]" />
                   <span>Stop</span>

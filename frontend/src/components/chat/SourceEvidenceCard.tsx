@@ -1,17 +1,51 @@
 import React, { useState } from 'react';
 import { ExternalLink, GitCommit, FileCode, ChevronDown, ChevronRight, Copy, Check } from 'lucide-react';
 import { SourceEvidence } from '../../types/chat';
+import type { EvidenceOriginMatch } from '../../types/comparison';
 
-interface SourceEvidenceCardProps {
+export interface SourceEvidenceCardProps {
   evidence: SourceEvidence;
+  originMatch?: EvidenceOriginMatch;
 }
 
-export const SourceEvidenceCard: React.FC<SourceEvidenceCardProps> = ({ evidence }) => {
+interface OriginBadgeStyle {
+  label: string;
+  badgeClasses: string;
+  dotClasses: string;
+}
+
+function getOriginBadgeStyle(originMatch: EvidenceOriginMatch): OriginBadgeStyle {
+  if (originMatch.origin === 'legacy') {
+    return {
+      label: originMatch.component ? `Legacy System · ${originMatch.component}` : 'Legacy System',
+      badgeClasses: 'bg-[#f5f5f5] text-[#525252] border-[#e5e5e5]',
+      dotClasses: 'bg-[#737373]',
+    };
+  }
+  if (originMatch.origin === 'target') {
+    return {
+      label: originMatch.component ? `Target System · ${originMatch.component}` : 'Target System',
+      badgeClasses: 'bg-[#eff6ff] text-[#1e40af] border-[#bfdbfe]',
+      dotClasses: 'bg-[#2563eb]',
+    };
+  }
+  return {
+    label: 'Outside selected snapshots',
+    badgeClasses: 'bg-[#fffbeb] text-[#92400e] border-[#fde68a]',
+    dotClasses: 'bg-[#d97706]',
+  };
+}
+
+export const SourceEvidenceCard: React.FC<SourceEvidenceCardProps> = ({
+  evidence,
+  originMatch,
+}) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
   const [copied, setCopied] = useState<boolean>(false);
 
   const { position: { repoId, path, commitSha, startLine, endLine }, githubUrl, fragment } = evidence;
   const lines = startLine === endLine ? `${startLine}` : `${startLine}–${endLine}`;
+  const originBadge = originMatch ? getOriginBadgeStyle(originMatch) : null;
 
   const copyPath = () => {
     navigator.clipboard.writeText(`${path}:${startLine}`);
@@ -37,7 +71,17 @@ export const SourceEvidenceCard: React.FC<SourceEvidenceCardProps> = ({ evidence
           </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {originBadge && (
+            <span
+              data-testid="evidence-origin-badge"
+              title={originMatch?.snapshotLabel}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-mono font-medium ${originBadge.badgeClasses}`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${originBadge.dotClasses}`} />
+              <span>{originBadge.label}</span>
+            </span>
+          )}
           <button
             onClick={copyPath}
             title="Copy path and line"
