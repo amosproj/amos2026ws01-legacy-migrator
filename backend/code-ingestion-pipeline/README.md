@@ -266,41 +266,17 @@ repository membership. Fixing it requires a separate output-contract change.
 
 ## Tests
 
-From `backend/code-ingestion-pipeline/`:
+From `backend/`, run the unified backend test suite (API + ingestion) and static checks, or run only the pipeline suite from `backend/code-ingestion-pipeline/`:
 
 ```bash
-uv run --locked --project .. pytest tests -q
-```
-
-From `backend/`, run API tests separately:
-
-```bash
-uv run --locked pytest tests -q
+# Unified backend suite (from backend/)
+uv run --locked pytest -ra
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked ty check
+
+# Pipeline tests only (from backend/code-ingestion-pipeline/)
+uv run --locked --project .. pytest tests -q
 ```
 
-Tests use temporary local Git repositories and need no GitHub connection. They
-cover the loader, pipeline, Graphify adapters, and canonical handoff, including
-real Graphify extraction. Tests never build or execute downloaded reference
-source code. Windows/macOS execution remains unverified.
-
-The CLI and pipeline unit tests run without a live Neo4j connection. The
-persistence integration tests use a separate disposable Neo4j instance. Start
-one from the repository root.
-
-```bash
-docker run --rm -d --name amos-neo4j-persistence-test \
-  -p 127.0.0.1:17687:7687 --tmpfs /data \
-  -e NEO4J_AUTH=neo4j/test-only-password neo4j:2026.10.2
-```
-
-Once it is ready, run from `backend/code-ingestion-pipeline/` in Bash.
-
-```bash
-NEO4J_TEST_URI=bolt://localhost:17687 uv run --locked --project .. pytest tests -q
-```
-
-In PowerShell, set `$env:NEO4J_TEST_URI` before invoking pytest. Stop the test
-server with `docker stop amos-neo4j-persistence-test` when done.
+Unit tests use temporary local Git repositories and need no GitHub connection or live Neo4j instance. See the [testing guide](../../Documentation/development/testing.md) for running `test_neo4j_persistence.py` against a disposable Neo4j container and opt-in `REFERENCE_SOURCE` checks.

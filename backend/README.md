@@ -43,64 +43,26 @@ when no LLM is configured.
 
 ## Tests and CI checks
 
-The GitHub Actions workflow (`.github/workflows/backend-tests.yml`) runs
-automatically on pull requests and pushes to `main` and `develop` when files in
-`backend/` or the workflow file change. It checks formatting, linting, types,
-both unit test suites, bytecode compilation, and API startup.
-
-Run the same checks from `backend/`:
+Run the unified backend test suite (covering both `tests/` and `code-ingestion-pipeline/tests/`) and static checks from `backend/`:
 
 ```bash
 cd backend
 uv sync --locked
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
-uv run pytest tests -v
-uv run --directory code-ingestion-pipeline --project .. pytest tests -v
-uv run python -m compileall -q app shared_contracts code-ingestion-pipeline/src
-uv run python -c "
-from fastapi.testclient import TestClient
-from app.main import app
-with TestClient(app) as client:
-    r = client.get('/api/health')
-    assert r.status_code == 200, r.text
-"
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked ty check
+uv run --locked pytest -ra
 ```
 
-The symbol-query tests use the Catalog exports in `tests/fixtures/` from PR #125.
-To run the same checks against a fresh export of the full `step-06` stage, point
-`REFERENCE_SOURCE` at your local reference checkout with its submodules initialized.
-The test writes its checkout and exports to pytest's temporary directory.
+Verify Catalog citations end-to-end against a disposable Neo4j container (Docker only; no private reference checkout, GitHub credentials, or Ollama required):
 
 ```bash
-REFERENCE_SOURCE=/path/to/legacy-example-stages uv run --locked pytest tests/test_symbol_query.py -q
+uv run --locked python scripts/verify_catalog_neo4j.py
 ```
 
-### Compare Catalog queries with Neo4j
+See the [testing guide](../Documentation/development/testing.md) for all suite commands, CI startup checks, skip prerequisites, and opt-in fresh-ingestion tests against `REFERENCE_SOURCE`.
 
-Run this opt-in test on a local test merge with #94. Sync the merged lockfile
-with `uv sync --locked` and start a disposable Neo4j instance with the ingestion
-login described in the [pipeline guide](code-ingestion-pipeline/README.md#neo4j-connection).
-From `backend/` in Bash, point the test at that database and your local reference
-checkout.
-
-```bash
-REFERENCE_SOURCE=/path/to/legacy-example-stages \
-  NEO4J_QUERY_TEST_URI=bolt://127.0.0.1:17687 \
-  uv run --locked pytest tests/test_symbol_query.py -k matches_neo4j -q
-```
-
-The test runs the full `step-06` ingestion into the test database, reads the
-`snapshotId` from that run, and compares the typed Catalog result from Neo4j
-with the JSONL result. It also checks that every returned span resolves against
-`sources.jsonl` from the same run.
-
-Backend callers pass a reader for the selected snapshot to
-`app.symbol_query.query_snapshot_symbols`. Use the migration step associated
-with that run, the exact `snapshotId` from `snapshot-identity.json` and the repo
-ID (for example `legacy-example-catalog-service`). The #94 reader supplies the
-entities via `load_snapshot(snapshot_id).all_entities.values()`.
+Backend callers pass a reader for the selected snapshot to `app.symbol_query.query_snapshot_symbols` using the migration step, the `snapshotId` from `snapshot-identity.json`, and the repository ID (for example `legacy-example-catalog-service`), supplying entities via `load_snapshot(snapshot_id).all_entities.values()`.
 
 ## Configuration
 
