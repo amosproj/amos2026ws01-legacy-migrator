@@ -75,8 +75,8 @@ Medium. A mismatched fixture or an accidentally skipped database check can produ
 
 ## Current state
 
-Status: in progress (Step 3 complete)
-Next step: implement Step 4 (`backend/scripts/verify_catalog_neo4j.py` and `backend/tests/test_verify_catalog_neo4j.py`).
+Status: in progress (Step 4 complete)
+Next step: implement Step 5 (`Documentation/development/testing.md` and README links).
 Blockers: none
 
 ## Plan
@@ -85,7 +85,7 @@ Blockers: none
 - [x] 1. Unify backend pytest discovery and skip diagnostics: update `backend/pyproject.toml` `testpaths = ["tests", "code-ingestion-pipeline/tests"]`, fix cwd-relative config path in `backend/code-ingestion-pipeline/tests/test_configuration.py`, and make `backend/tests/test_stage_compare.py` skip reason name its prerequisite. Verify with `uv run --locked pytest --collect-only -q` and `uv run --locked pytest -ra` from `backend/`.
 - [x] 2. Generate and commit the pinned Catalog `step-06` handoff fixture under `backend/tests/fixtures/catalog-step-06-handoff/` (`snapshot-identity.json`, `entities.jsonl`, `relationships.jsonl`, `sources.jsonl`, and `README.md` recording commit `474422cf156eb9bcce4267578b089a15edcc3733` and generation method) using the current `develop` pipeline (`GraphifyAdapter` + `write_relationship_handoff`) on the pinned 10 Catalog source files, leaving existing `catalog-service-step-06-{entities,sources}.jsonl` untouched for #156/#31.
 - [x] 3. Add `backend/tests/integration/test_catalog_handoff_chat.py` covering: (a) an always-on fixture consistency check via `read_relationship_handoff` (zero issues, matching snapshot ID and commit SHA across all files), and (b) `NEO4J_QUERY_TEST_URI`-gated Neo4j integration checks importing the fixture via `persist_handoff`, querying `POST /api/chat` for `ProductResource.java:28` (`L28-L100`) and `CategoryResource.java:17` (`L17-L49`) with exact excerpt verification against the test model provider, and checking `commit_sha_mismatch` before any model call on a temporary modified copy (with Neo4j snapshot cleanup).
-- [ ] 4. Add the zero-flag cross-platform runner `backend/scripts/verify_catalog_neo4j.py` (invoked from `backend/` as `uv run --locked python scripts/verify_catalog_neo4j.py`) plus unit tests in `backend/tests/test_verify_catalog_neo4j.py` covering Docker startup failure, Neo4j readiness failure, skipped-test enforcement via JUnit XML, and cleanup of only the container it created.
+- [x] 4. Add the zero-flag cross-platform runner `backend/scripts/verify_catalog_neo4j.py` (invoked from `backend/` as `uv run --locked python scripts/verify_catalog_neo4j.py`) plus unit tests in `backend/tests/test_verify_catalog_neo4j.py` covering Docker startup failure, Neo4j readiness failure, skipped-test enforcement via JUnit XML, and cleanup of only the container it created.
 - [ ] 5. Create `Documentation/development/testing.md` as the single canonical test guide (backend API, ingestion, recorded-export Neo4j integration vs fresh-ingestion checks, frontend Vitest, SBOM tooling, and work-package tooling tests; noting launcher test ownership under #160), and link to it from `README.md`, `backend/README.md`, `backend/code-ingestion-pipeline/README.md`, and `frontend/README.md` while trimming duplicated test blocks.
 - [ ] 6. Run full validation: `ruff check .`, `ruff format --check .`, `ty check`, `uv run --locked pytest --collect-only -q`, `uv run --locked pytest -ra` from `backend/`; run `uv run --locked python scripts/verify_catalog_neo4j.py` twice with `REFERENCE_SOURCE` unset and Ollama stopped (verifying both citations, excerpts, `commit_sha_mismatch`, and container cleanup); verify failure exit when Docker/Neo4j is unavailable; and verify frontend and SBOM test commands documented in the guide.
 
@@ -106,6 +106,7 @@ Blockers: none
 - 2026-12-03 – `backend/code-ingestion-pipeline/`: `uv run --locked --no-sync --project .. pytest tests -q` – 145 passed, 16 skipped.
 - 2026-12-03 – `backend/`: generated `tests/fixtures/catalog-step-06-handoff/` from the 10 pinned files in `catalog-service-step-06-sources.jsonl` (commit `474422cf156eb9bcce4267578b089a15edcc3733`) via `GraphifyAdapter` + `write_relationship_handoff(..., graph_mode="per-component")`; `read_relationship_handoff` verified `snapshotId=78984897aa3f7ccac2228072e4b784c503061570f6c68c23c6ebde827cce8b38`, 72 entities, 136 relationships, 0 issues, `CategoryResource` `L17-L49`, `ProductResource` `L28-L100`.
 - 2026-12-03 – `backend/`: `uv run --locked --no-sync pytest tests/integration/test_catalog_handoff_chat.py -ra` – 1 passed (fixture consistency), 2 skipped (Neo4j tests gated on `NEO4J_QUERY_TEST_URI`, live-tested in Step 6); `ruff check .`, `ruff format --check .`, and `ty check` all passed.
+- 2026-12-03 – `backend/`: `uv run --locked --no-sync pytest tests/test_verify_catalog_neo4j.py -v` – 14 passed (watched RED fail with `ModuleNotFoundError` before implementing `scripts/verify_catalog_neo4j.py`); `ruff check .`, `ruff format --check .`, and `ty check` all passed.
 
 ## Noticed, out of scope
 
