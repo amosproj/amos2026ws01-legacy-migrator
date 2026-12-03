@@ -75,8 +75,8 @@ Medium. A mismatched fixture or an accidentally skipped database check can produ
 
 ## Current state
 
-Status: in progress (Step 5 complete)
-Next step: implement Step 6 (full validation, live Docker Neo4j runs, and fresh-context whole-branch review).
+Status: ready for review
+Next step: run `python3 scripts/work_package.py finish` when preparing the PR for review.
 Blockers: none
 
 ## Plan
@@ -87,7 +87,7 @@ Blockers: none
 - [x] 3. Add `backend/tests/integration/test_catalog_handoff_chat.py` covering: (a) an always-on fixture consistency check via `read_relationship_handoff` (zero issues, matching snapshot ID and commit SHA across all files), and (b) `NEO4J_QUERY_TEST_URI`-gated Neo4j integration checks importing the fixture via `persist_handoff`, querying `POST /api/chat` for `ProductResource.java:28` (`L28-L100`) and `CategoryResource.java:17` (`L17-L49`) with exact excerpt verification against the test model provider, and checking `commit_sha_mismatch` before any model call on a temporary modified copy (with Neo4j snapshot cleanup).
 - [x] 4. Add the zero-flag cross-platform runner `backend/scripts/verify_catalog_neo4j.py` (invoked from `backend/` as `uv run --locked python scripts/verify_catalog_neo4j.py`) plus unit tests in `backend/tests/test_verify_catalog_neo4j.py` covering Docker startup failure, Neo4j readiness failure, skipped-test enforcement via JUnit XML, and cleanup of only the container it created.
 - [x] 5. Create `Documentation/development/testing.md` as the single canonical test guide (backend API, ingestion, recorded-export Neo4j integration vs fresh-ingestion checks, frontend Vitest, SBOM tooling, and work-package tooling tests; noting launcher test ownership under #160), and link to it from `README.md`, `backend/README.md`, `backend/code-ingestion-pipeline/README.md`, and `frontend/README.md` while trimming duplicated test blocks.
-- [ ] 6. Run full validation: `ruff check .`, `ruff format --check .`, `ty check`, `uv run --locked pytest --collect-only -q`, `uv run --locked pytest -ra` from `backend/`; run `uv run --locked python scripts/verify_catalog_neo4j.py` twice with `REFERENCE_SOURCE` unset and Ollama stopped (verifying both citations, excerpts, `commit_sha_mismatch`, and container cleanup); verify failure exit when Docker/Neo4j is unavailable; and verify frontend and SBOM test commands documented in the guide.
+- [x] 6. Run full validation: `ruff check .`, `ruff format --check .`, `ty check`, `uv run --locked pytest --collect-only -q`, `uv run --locked pytest -ra` from `backend/`; run `uv run --locked python scripts/verify_catalog_neo4j.py` twice with `REFERENCE_SOURCE` unset and Ollama stopped (verifying both citations, excerpts, `commit_sha_mismatch`, and container cleanup); verify failure exit when Docker/Neo4j is unavailable; and verify frontend and SBOM test commands documented in the guide.
 
 ## Decisions
 
@@ -108,6 +108,14 @@ Blockers: none
 - 2026-12-03 – `backend/`: `uv run --locked --no-sync pytest tests/integration/test_catalog_handoff_chat.py -ra` – 1 passed (fixture consistency), 2 skipped (Neo4j tests gated on `NEO4J_QUERY_TEST_URI`, live-tested in Step 6); `ruff check .`, `ruff format --check .`, and `ty check` all passed.
 - 2026-12-03 – `backend/`: `uv run --locked --no-sync pytest tests/test_verify_catalog_neo4j.py -v` – 14 passed (watched RED fail with `ModuleNotFoundError` before implementing `scripts/verify_catalog_neo4j.py`); `ruff check .`, `ruff format --check .`, and `ty check` all passed.
 - 2026-12-03 – repo root: verified all relative markdown links in `Documentation/development/testing.md`, `README.md`, `backend/README.md`, `backend/code-ingestion-pipeline/README.md`, and `frontend/README.md` resolve to existing files (except pre-existing `scripts/sbom/manual-components.json` in `README.md`).
+- 2026-12-03 – `backend/`: `uv run --locked ruff check . && uv run --locked ruff format --check . && uv run --locked ty check` – passed (84 files formatted, 0 lint/type errors).
+- 2026-12-03 – `backend/`: `uv run --locked pytest --collect-only -q` – 297 tests collected across `tests/` and `code-ingestion-pipeline/tests/`, 297 unique node IDs.
+- 2026-12-03 – `backend/`: `uv run --locked pytest -ra` – 267 passed, 30 skipped, 0 failed; all skipped tests display actionable prerequisites.
+- 2026-12-03 – `backend/code-ingestion-pipeline/`: `uv run --locked --project .. pytest tests -q` – 145 passed, 16 skipped.
+- 2026-12-03 – `backend/`: `env -u REFERENCE_SOURCE uv run --locked python scripts/verify_catalog_neo4j.py` (run 1 & run 2, Docker 29.9.3, Ollama stopped, `MockLlmProvider` substituted) – both exited 0 (`3 passed in 2.42s` and `3 passed in 2.67s`, 0 skips); `docker ps -a --filter name=sunsettracker-catalog-verify-` showed 0 leftover containers after each run.
+- 2026-12-03 – `backend/`: `DOCKER_HOST=unix:///nonexistent.sock uv run --locked python scripts/verify_catalog_neo4j.py` – exited 1 with actionable Docker connection error.
+- 2026-12-03 – repo root: `python3 -m unittest discover -s scripts/sbom -p 'test_*.py'` (2 passed) and `python3 -m unittest discover -s scripts -p 'test_*.py'` (25 passed).
+- 2026-12-03 – `frontend/`: `npm run lint && npm run typecheck && npm test` (12 files, 46 passed) and `npm run build` (exited 0).
 
 ## Noticed, out of scope
 
