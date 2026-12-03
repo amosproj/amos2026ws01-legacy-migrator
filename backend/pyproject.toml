@@ -75,7 +75,7 @@ known-first-party = ["migration_assistant", "app"]
 "tests/*" = ["S101"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "code-ingestion-pipeline/tests"]
 pythonpath = [".", "src", "code-ingestion-pipeline", "code-ingestion-pipeline/src"]
 
 [tool.ty.environment]

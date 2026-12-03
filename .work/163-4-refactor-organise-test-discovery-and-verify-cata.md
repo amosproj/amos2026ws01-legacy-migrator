@@ -75,14 +75,14 @@ Medium. A mismatched fixture or an accidentally skipped database check can produ
 
 ## Current state
 
-Status: planned
-Next step: implement step 1 (unify backend pytest discovery and actionable skip reasons) after plan review.
+Status: in progress (Step 1 complete)
+Next step: implement Step 2 (generate and commit pinned Catalog step-06 handoff fixture).
 Blockers: none
 
 ## Plan
 
 <!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
-- [ ] 1. Unify backend pytest discovery and skip diagnostics: update `backend/pyproject.toml` `testpaths = ["tests", "code-ingestion-pipeline/tests"]`, fix cwd-relative config path in `backend/code-ingestion-pipeline/tests/test_configuration.py`, and make `backend/tests/test_stage_compare.py` skip reason name its prerequisite. Verify with `uv run --locked pytest --collect-only -q` and `uv run --locked pytest -ra` from `backend/`.
+- [x] 1. Unify backend pytest discovery and skip diagnostics: update `backend/pyproject.toml` `testpaths = ["tests", "code-ingestion-pipeline/tests"]`, fix cwd-relative config path in `backend/code-ingestion-pipeline/tests/test_configuration.py`, and make `backend/tests/test_stage_compare.py` skip reason name its prerequisite. Verify with `uv run --locked pytest --collect-only -q` and `uv run --locked pytest -ra` from `backend/`.
 - [ ] 2. Generate and commit the pinned Catalog `step-06` handoff fixture under `backend/tests/fixtures/catalog-step-06-handoff/` (`snapshot-identity.json`, `entities.jsonl`, `relationships.jsonl`, `sources.jsonl`, and `README.md` recording commit `474422cf156eb9bcce4267578b089a15edcc3733` and generation method) using the current `develop` pipeline (`GraphifyAdapter` + `write_relationship_handoff`) on the pinned 10 Catalog source files, leaving existing `catalog-service-step-06-{entities,sources}.jsonl` untouched for #156/#31.
 - [ ] 3. Add `backend/tests/integration/test_catalog_handoff_chat.py` covering: (a) an always-on fixture consistency check via `read_relationship_handoff` (zero issues, matching snapshot ID and commit SHA across all files), and (b) `NEO4J_QUERY_TEST_URI`-gated Neo4j integration checks importing the fixture via `persist_handoff`, querying `POST /api/chat` for `ProductResource.java:28` (`L28-L100`) and `CategoryResource.java:17` (`L17-L49`) with exact excerpt verification against the test model provider, and checking `commit_sha_mismatch` before any model call on a temporary modified copy (with Neo4j snapshot cleanup).
 - [ ] 4. Add the zero-flag cross-platform runner `backend/scripts/verify_catalog_neo4j.py` (invoked from `backend/` as `uv run --locked python scripts/verify_catalog_neo4j.py`) plus unit tests in `backend/tests/test_verify_catalog_neo4j.py` covering Docker startup failure, Neo4j readiness failure, skipped-test enforcement via JUnit XML, and cleanup of only the container it created.
@@ -101,6 +101,9 @@ Blockers: none
 ## Validation log
 
 <!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
+- 2026-12-03 – `backend/`: `uv run --locked --no-sync pytest --collect-only -q` – 280 tests collected (280 unique node IDs across `tests/` and `code-ingestion-pipeline/tests/`).
+- 2026-12-03 – `backend/`: `uv run --locked --no-sync pytest -ra` – 252 passed, 28 skipped, 0 failed; all skipped tests list actionable prerequisite env vars or `.cache/compare` ingest commands (`--no-sync` used in sandbox; full `uv run --locked` run in Step 6).
+- 2026-12-03 – `backend/code-ingestion-pipeline/`: `uv run --locked --no-sync --project .. pytest tests -q` – 145 passed, 16 skipped.
 
 ## Noticed, out of scope
 

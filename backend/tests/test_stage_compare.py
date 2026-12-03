@@ -541,7 +541,11 @@ def _single_run(stage: str) -> Path | None:
 def test_real_step_05_to_step_06() -> None:
     earlier, later = _single_run("step-05"), _single_run("step-06")
     if earlier is None or later is None:
-        pytest.skip(f"no step-05/step-06 runs under {COMPARE_CACHE}")
+        pytest.skip(
+            f"no step-05/step-06 runs under {COMPARE_CACHE}; run `ingest --stage step-05 "
+            "--output-dir .cache/compare/step-05` and `ingest --stage step-06 "
+            "--output-dir .cache/compare/step-06` from backend/code-ingestion-pipeline/"
+        )
 
     comparison = compare_stages(earlier, later)
 
