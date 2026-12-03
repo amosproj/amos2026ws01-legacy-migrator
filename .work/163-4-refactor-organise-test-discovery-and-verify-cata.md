@@ -75,19 +75,28 @@ Medium. A mismatched fixture or an accidentally skipped database check can produ
 
 ## Current state
 
-Status: not started
-Next step: read the ticket above, confirm the behaviour to preserve and write the plan below.
+Status: planned
+Next step: implement step 1 (unify backend pytest discovery and actionable skip reasons) after plan review.
 Blockers: none
 
 ## Plan
 
 <!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
-- [ ] 1. Reproduce the behaviour to preserve through one real caller (add a characterization test if coverage is missing)
-- [ ] 2. …
+- [ ] 1. Unify backend pytest discovery and skip diagnostics: update `backend/pyproject.toml` `testpaths = ["tests", "code-ingestion-pipeline/tests"]`, fix cwd-relative config path in `backend/code-ingestion-pipeline/tests/test_configuration.py`, and make `backend/tests/test_stage_compare.py` skip reason name its prerequisite. Verify with `uv run --locked pytest --collect-only -q` and `uv run --locked pytest -ra` from `backend/`.
+- [ ] 2. Generate and commit the pinned Catalog `step-06` handoff fixture under `backend/tests/fixtures/catalog-step-06-handoff/` (`snapshot-identity.json`, `entities.jsonl`, `relationships.jsonl`, `sources.jsonl`, and `README.md` recording commit `474422cf156eb9bcce4267578b089a15edcc3733` and generation method) using the current `develop` pipeline (`GraphifyAdapter` + `write_relationship_handoff`) on the pinned 10 Catalog source files, leaving existing `catalog-service-step-06-{entities,sources}.jsonl` untouched for #156/#31.
+- [ ] 3. Add `backend/tests/integration/test_catalog_handoff_chat.py` covering: (a) an always-on fixture consistency check via `read_relationship_handoff` (zero issues, matching snapshot ID and commit SHA across all files), and (b) `NEO4J_QUERY_TEST_URI`-gated Neo4j integration checks importing the fixture via `persist_handoff`, querying `POST /api/chat` for `ProductResource.java:28` (`L28-L100`) and `CategoryResource.java:17` (`L17-L49`) with exact excerpt verification against the test model provider, and checking `commit_sha_mismatch` before any model call on a temporary modified copy (with Neo4j snapshot cleanup).
+- [ ] 4. Add the zero-flag cross-platform runner `backend/scripts/verify_catalog_neo4j.py` (invoked from `backend/` as `uv run --locked python scripts/verify_catalog_neo4j.py`) plus unit tests in `backend/tests/test_verify_catalog_neo4j.py` covering Docker startup failure, Neo4j readiness failure, skipped-test enforcement via JUnit XML, and cleanup of only the container it created.
+- [ ] 5. Create `Documentation/development/testing.md` as the single canonical test guide (backend API, ingestion, recorded-export Neo4j integration vs fresh-ingestion checks, frontend Vitest, SBOM tooling, and work-package tooling tests; noting launcher test ownership under #160), and link to it from `README.md`, `backend/README.md`, `backend/code-ingestion-pipeline/README.md`, and `frontend/README.md` while trimming duplicated test blocks.
+- [ ] 6. Run full validation: `ruff check .`, `ruff format --check .`, `ty check`, `uv run --locked pytest --collect-only -q`, `uv run --locked pytest -ra` from `backend/`; run `uv run --locked python scripts/verify_catalog_neo4j.py` twice with `REFERENCE_SOURCE` unset and Ollama stopped (verifying both citations, excerpts, `commit_sha_mismatch`, and container cleanup); verify failure exit when Docker/Neo4j is unavailable; and verify frontend and SBOM test commands documented in the guide.
 
 ## Decisions
 
 <!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
+- 2026-12-03 – Confirmed via `gh issue view 163 --comments` that issue #163 and its work package comment match `.work/163-4-refactor-organise-test-discovery-and-verify-cata.md` unchanged.
+- 2026-12-03 – Generate a fresh 4-file Catalog `step-06` handoff fixture under `backend/tests/fixtures/catalog-step-06-handoff/` using the current `develop` pipeline (including PR #169 `declarationRanges`: `CategoryResource` L17–L49, `ProductResource` L28–L100) from the 10 pinned files in `catalog-service-step-06-sources.jsonl` (commit `474422cf156eb9bcce4267578b089a15edcc3733`), leaving existing `catalog-service-step-06-{entities,sources}.jsonl` untouched. Why: matches live `ingest` and `test_chat_uses_the_persisted_catalog_fragments`, while avoiding conflicts with #156 (`test_graph_fragments.py`) and #31 (`test_acceptance_baseline.py`). Rejected reusing pre-#169 single-line spans verbatim.
+- 2026-12-03 – Implement the dedicated integration command as a zero-flag cross-platform Python runner at `backend/scripts/verify_catalog_neo4j.py`, invoked from `backend/` as `uv run --locked python scripts/verify_catalog_neo4j.py`. Why: runs identically on Linux CI (Package 5), macOS, and Windows PowerShell, stays under `backend/` for Ruff formatting/linting and CI path triggers, avoids exposing a test runner in `[project.scripts]`, and keeps the CLI minimal per project conventions. Rejected repo-root `scripts/`, Bash-only script, and optional `--neo4j-uri` flags.
+- 2026-12-03 – Gate Neo4j tests in `backend/tests/integration/test_catalog_handoff_chat.py` on `NEO4J_QUERY_TEST_URI` alone (no `REFERENCE_SOURCE` required), with JUnit XML verification in `verify_catalog_neo4j.py` so any skip or 0-test run exits non-zero. Why: reuses the existing query-API Neo4j env var (`neo4j/change-this` auth) consistently with `test_graph_fragments.py` and `test_symbol_query.py`. Rejected adding a separate env var name or custom pytest CLI flag.
+- 2026-12-03 – Create `Documentation/development/testing.md` as the single maintained test guide and link to it from `README.md`, `backend/README.md`, `backend/code-ingestion-pipeline/README.md`, and `frontend/README.md`. Why: `Documentation/build-documentation/` is the frozen Sprint 6 PDF deliverable source (`render_pdf.py` -> `Deliverables/sprint-06/build-documentation.pdf`) and should not drift from the submitted deliverable. Rejected editing `Documentation/build-documentation/Automated-tests.md` in place or adding a root `TESTING.md`.
 
 ## Validation log
 
