@@ -323,4 +323,105 @@ describe('DiffInterface', () => {
 
     act(() => root.unmount());
   });
+
+  it('submits a comparison through diffApi and http.ts using fetch and renders the explanation', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          summary: 'Extracts catalog queries from the monolith.',
+          risk: 'high',
+          files: [
+            {
+              path: 'src/main/java/org/pwte/example/resources/CategoryResource.java',
+              status: 'modified',
+              additions: 6,
+              deletions: 14,
+              explanation: 'Delegates category requests to CatalogClient.',
+              patch: '- legacyCatalog()\n+ catalogClient.list()',
+            },
+          ],
+          warnings: ['Verify circuit-breaker timeouts.'],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const { container, root } = renderDiffInterface('step-05-to-step-06');
+    await flushEffects();
+
+    const componentSelect = container.querySelector(
+      'select[aria-label="Component comparison"]',
+    ) as HTMLSelectElement;
+    setSelectValue(componentSelect, 'monolith');
+
+    await act(async () => {
+      findExplainButton(container)?.click();
+    });
+    await flushEffects();
+
+    expect(fetchSpy).toHaveBeenCalledWith('/api/diff/explain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repository: 'legacy-modernization-example/legacy-example-monolith',
+        provider: 'github',
+        base: 'fc150cc6abc1b080dfbc557514cd04299b9d031f',
+        head: '73ab85cde6ed245fb199373fe4c3d726f3e1eb4b',
+      }),
+      signal: undefined,
+    });
+    expect(container.textContent).toContain('Extracts catalog queries from the monolith.');
+    expect(container.textContent).toContain('high risk');
+    expect(container.textContent).toContain('Verify circuit-breaker timeouts.');
+    expect(container.querySelectorAll('details')).toHaveLength(1);
+    expect(container.textContent).toContain('CategoryResource.java');
+
+    act(() => root.unmount());
+  });
+
+  it('renders visible alerts for HTTP ApiError, unreachable backend, and invalid explanation payloads', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'GitHub token is missing.' }), { status: 401 }),
+    );
+
+    const { container, root } = renderDiffInterface('step-05-to-step-06');
+    await flushEffects();
+
+    await act(async () => {
+      findExplainButton(container)?.click();
+    });
+    await flushEffects();
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'Backend returned HTTP 401: GitHub token is missing.',
+    );
+
+    fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await act(async () => {
+      findExplainButton(container)?.click();
+    });
+    await flushEffects();
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'Backend unreachable. Is the backend running on port 8000?',
+    );
+    expect(container.textContent).not.toContain('Comparison summary');
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ summary: 'bad', risk: 'unknown', files: [], warnings: [] }),
+        { status: 200 },
+      ),
+    );
+    await act(async () => {
+      findExplainButton(container)?.click();
+    });
+    await flushEffects();
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'The comparison service returned an invalid explanation.',
+    );
+
+    act(() => root.unmount());
+  });
 });
