@@ -154,16 +154,16 @@ Low – touches only CI workflow definitions (`.github/workflows/backend-tests.y
 
 ## Current state
 
-Status: planned (ready for implementation review)
-Next step: review the detailed plan in `docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integration-compose-checks.md` and start Task 1 (stack branch `167` onto `163-4-refactor-organise-test-discovery-and-verify-cata` and verify local baseline).
-Blockers: PR #174 (#163) is open (unmerged); mitigated during development by stacking onto branch `163` and rebasing onto `develop` once PR #174 merges.
+Status: in progress (Task 2 complete; starting Task 3)
+Next step: create `.github/workflows/compose-checks.yml` with parallel `compose-config` (inline Python validator for coverage, `config -q`, `--env-file .env.example`, and repo-relative bind mounts) and `tester-scripts` (Bash/ShellCheck/PowerShell AST), then verify positive and negative local checks.
+Blockers: PR #174 (#163) is open (unmerged); branch `167` is stacked onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) until PR #174 merges into `develop`.
 
 ## Plan
 
 Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integration-compose-checks.md`](../docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integration-compose-checks.md) (spec: [`docs/superpowers/specs/2026-12-05-issue-167-ci-graph-integration-compose-checks-design.md`](../docs/superpowers/specs/2026-12-05-issue-167-ci-graph-integration-compose-checks-design.md))
 
-- [ ] 1. Stack branch `167` onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) and verify #163 local backend + Neo4j integration baseline
-- [ ] 2. Update `.github/workflows/backend-tests.yml` (`workflow_dispatch`, PR-only `concurrency`, unified `uv run --locked pytest -ra`, consistent `uv run --locked` flags, `timeout-minutes`, and parallel `graph-integration` job) and validate locally
+- [x] 1. Stack branch `167` onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) and verify #163 local backend + Neo4j integration baseline
+- [x] 2. Update `.github/workflows/backend-tests.yml` (`workflow_dispatch`, PR-only `concurrency`, unified `uv run --locked pytest -ra`, consistent `uv run --locked` flags, `timeout-minutes`, and parallel `graph-integration` job) and validate locally
 - [ ] 3. Create `.github/workflows/compose-checks.yml` (parallel `compose-config` inline Python validator + `tester-scripts` Bash/ShellCheck/PowerShell AST checks) and verify positive + negative local checks
 - [ ] 4. Push stacked branch, open Draft PR targeting `develop`, verify green runs + temporary red `graph-integration` negative test (then reset `--force-with-lease` for clean history)
 - [ ] 5. Rebase onto `develop` after PR #174 merges, verify clean diff + green CI, run `work_package.py finish`, and mark PR ready for review
@@ -178,7 +178,11 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 
 ## Validation log
 
-<!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
+- 2026-12-05 – repo root: `git rebase 163-4-refactor-organise-test-discovery-and-verify-cata` – passed (`HEAD` `0655783` stacked cleanly on `bd6e037`; `backend/scripts/verify_catalog_neo4j.py` and unified `testpaths` present).
+- 2026-12-05 – `backend/`: `uv sync --locked && uv run --locked ruff check . && uv run --locked ruff format --check . && uv run --locked ty check && uv run --locked pytest -ra` – passed (`ruff` 0 errors, 84 files formatted, `ty` 0 errors, `pytest -ra` collected 305 items across `tests/` and `code-ingestion-pipeline/tests/`: 275 passed, 30 skipped with actionable skip reasons, 0 failed).
+- 2026-12-05 – `backend/`: `uv run --locked python scripts/verify_catalog_neo4j.py` (with `REFERENCE_SOURCE` unset, live Docker `neo4j:2026.10.2`, `MockLlmProvider`, no Ollama) – passed (`3 passed in 3.02s`, `Verified 3 Catalog Neo4j integration tests with 0 skips.`); `docker ps -a --filter name=sunsettracker-catalog-verify-` showed 0 leftover containers.
+- 2026-12-05 – repo root: PyYAML structure validation of `.github/workflows/backend-tests.yml` – failed RED before edit (`missing workflow_dispatch`), then passed GREEN after edit (`workflow_dispatch`, `permissions: contents: read`, PR-only `concurrency`, parallel `test` + `graph-integration`, `timeout-minutes` 10/15, no `continue-on-error`, unified `uv run --locked pytest -ra`, verbatim `uv run --locked python scripts/verify_catalog_neo4j.py`).
+- 2026-12-05 – `backend/`: `uv run --locked python -m compileall -q app shared_contracts code-ingestion-pipeline/src` and FastAPI `TestClient(app).get('/api/health')` – passed (200 OK).
 
 ## Noticed, out of scope
 
