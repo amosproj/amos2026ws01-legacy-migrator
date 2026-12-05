@@ -57,7 +57,8 @@ jobs:
           import sys
           from pathlib import Path
 
-          repo_root = Path.cwd().resolve()
+          cwd_raw = Path.cwd()
+          repo_root = cwd_raw.resolve()
 
           COMBINATIONS: tuple[tuple[str, tuple[str, ...], dict[str, str], str | None], ...] = (
               ("dev", ("docker-compose.yml",), {}, None),
@@ -101,7 +102,7 @@ jobs:
               p.name
               for pattern in ("docker-compose*.yml", "docker-compose*.yaml")
               for p in repo_root.glob(pattern)
-              if p.is_file()
+              if p.is_file() or p.is_symlink()
           }
           covered_files = {file_name for _, files, _, _ in COMBINATIONS for file_name in files}
 
@@ -119,8 +120,19 @@ jobs:
                   + ", ".join(missing)
               )
 
+          def find_repo_relative(raw_source: str) -> tuple[Path, Path] | None:
+              candidate = repo_root / Path(raw_source)
+              resolved = candidate.resolve(strict=False)
+              if resolved.is_relative_to(repo_root):
+                  return resolved.relative_to(repo_root), resolved
+              for root in (repo_root, cwd_raw):
+                  normalized = Path(os.path.normpath(root / Path(raw_source)))
+                  if normalized.is_relative_to(root):
+                      return normalized.relative_to(root), resolved
+              return None
+
           verified_repo_mounts: set[str] = set()
-          missing_mounts: list[str] = []
+          invalid_mounts: list[str] = []
 
           for label, files, env_overrides, env_file in COMBINATIONS:
               cmd = ["docker", "compose"]
@@ -165,22 +177,28 @@ jobs:
                           continue
                       raw_source = volume.get("source")
                       if not isinstance(raw_source, str) or not raw_source:
-                          missing_mounts.append(f"[{label}] service '{service_name}' has bind mount with empty source")
+                          invalid_mounts.append(f"[{label}] service '{service_name}' has bind mount with empty source")
                           continue
-                      source = (repo_root / Path(raw_source)).resolve(strict=False)
-                      if source.is_relative_to(repo_root):
-                          rel = source.relative_to(repo_root).as_posix()
-                          if not source.exists():
-                              missing_mounts.append(
+                      repo_mount = find_repo_relative(raw_source)
+                      if repo_mount is not None:
+                          rel_path, resolved_source = repo_mount
+                          rel = rel_path.as_posix()
+                          if not resolved_source.exists():
+                              invalid_mounts.append(
                                   f"[{label}] service '{service_name}' missing repo-relative bind mount: {rel}"
+                              )
+                          elif not resolved_source.is_relative_to(repo_root):
+                              invalid_mounts.append(
+                                  f"[{label}] service '{service_name}' repo-relative bind mount escapes repository root: "
+                                  f"{rel} -> {resolved_source}"
                               )
                           else:
                               verified_repo_mounts.add(rel)
 
               print(f"OK [{label}]: {', '.join(files)}" + (f" (env-file={env_file})" if env_file else ""))
 
-          if missing_mounts:
-              sys.exit("Missing repository-relative bind mount(s):\n" + "\n".join(missing_mounts))
+          if invalid_mounts:
+              sys.exit("Invalid or missing repository-relative bind mount(s):\n" + "\n".join(invalid_mounts))
 
           if not verified_repo_mounts:
               sys.exit(
@@ -211,4 +229,4 @@ jobs:
           pwsh -NoProfile -Command
           '$ErrorActionPreference="Stop"; $t=$null; $e=$null;
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "run-tester.ps1").Path,[ref]$t,[ref]$e)|Out-Null;
-          if($e.Count){$e|ForEach-Object{Write-Error $_.ToString()};exit 1}'
+          if($e.Count){$e|ForEach-Object{[Console]::Error.WriteLine($_.ToString())};exit 1}'

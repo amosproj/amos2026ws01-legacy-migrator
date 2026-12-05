@@ -190,6 +190,8 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 - 2026-12-05 – repo root (Step 5 local checks): `python3 -m unittest discover -s scripts/sbom -p 'test_*.py'` (2 passed) and `python3 -m unittest discover -s scripts -p 'test_*.py'` (25 passed).
 - 2026-12-05 – `frontend/` (Step 5 local checks): `npm run lint && npm run typecheck && npm test && npm run build` – passed (`eslint` 0 errors, `tsc --noEmit` 0 errors, Vitest 12 files / 46 passed, `vite build` exit 0 in 772ms).
 - 2026-12-05 – whole-branch review (`bd6e037..33354fd`, fresh `pro` reviewer subagent): 0 Critical, 0 Important, 4 Minor (deferred/tracked).
+- 2026-12-05 – code review (`06557834..a72c2f3b`, Senior Code Reviewer subagent): 0 Critical, 0 Important, 3 Minor; applied all 3 minor polish fixes in `.github/workflows/compose-checks.yml` (`[Console]::Error.WriteLine` in `pwsh` parse loop, symlink-aware `find_repo_relative` bind-mount guard rejecting broken/escaping repo-local symlinks, and `p.is_file() or p.is_symlink()` in Compose root coverage).
+- 2026-12-05 – repo root: re-verified `.github/workflows/compose-checks.yml` (PyYAML structure, `ruff check` on extracted Python script, `bash -n run-tester.sh`, positive run across all 7 Compose combinations + 3 repo-relative bind mounts, valid internal symlink positive edge case, and 5 negative cases: dangling root Compose symlink, broken escaping repo-local bind-mount symlink, existing escaping repo-local bind-mount symlink, missing bind mount, malformed `.env.example`) – passed (`pwsh` and `shellcheck` absent on macOS; to be verified on `ubuntu-latest` in Task 4).
 
 ## Noticed, out of scope
 
