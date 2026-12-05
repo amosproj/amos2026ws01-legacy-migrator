@@ -154,8 +154,8 @@ Low – touches only CI workflow definitions (`.github/workflows/backend-tests.y
 
 ## Current state
 
-Status: in progress (Task 3 complete; starting Step 5 full checks and whole-branch review before Task 4 Draft PR CI verification)
-Next step: run Step 5 project checks locally and complete fresh whole-branch code review before pushing stacked branch `167` to a Draft PR targeting `develop` for Task 4.
+Status: in progress (Tasks 1–3, Step 5 local checks, and fresh whole-branch review complete; ready for Task 4 Draft PR CI verification)
+Next step: push stacked branch `167` (`--force-with-lease`), open a Draft PR targeting `develop`, verify green `Backend checks` + `Compose and tester checks`, and run the temporary negative `graph-integration` CI test before resetting cleanly.
 Blockers: PR #174 (#163) is open (unmerged); branch `167` is stacked onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) until PR #174 merges into `develop`.
 
 ## Plan
@@ -186,6 +186,10 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 - 2026-12-05 – repo root: PyYAML structure validation of `.github/workflows/compose-checks.yml` – failed RED before creation (`FileNotFoundError`), then passed GREEN after creation (`workflow_dispatch`, `permissions: contents: read`, PR-only `concurrency`, parallel `compose-config` + `tester-scripts`, `timeout-minutes: 5`, hardened `pwsh` AST command).
 - 2026-12-05 – repo root: executed extracted inline `compose-config` validator from `.github/workflows/compose-checks.yml` – positive run passed (`dev`, `dev+env-example`, `dev+graph`, `tester+reference`, `tester+linux+reference`, `tester+remote`, `tester+linux+remote`; 3 repo-relative bind mounts verified: `backend/code-ingestion-pipeline/config/github_known_hosts`, `backend/code-ingestion-pipeline/config/reference-source.yaml`, `backend/code-ingestion-pipeline/tester_ingest.py`); all 4 negative checks exited 1 as expected (uncovered `docker-compose.dummy.yml`, uncovered `docker-compose.dummy.yaml`, missing bind mount `tester_ingest_MISSING.py`, malformed `.env.example`), followed by restored clean positive pass.
 - 2026-12-05 – repo root: `bash -n run-tester.sh` and `git diff origin/develop -- .github/workflows/container-images.yml .github/workflows/sbom.yml .github/workflows/frontend-tests.yml .github/workflows/work-files-guard.yml scripts/` – passed (exit 0, zero diff; `shellcheck` and `pwsh` are not installed locally on macOS and will be verified on `ubuntu-latest` in Task 4).
+- 2026-12-05 – `backend/` (Step 5 local checks): `uv run --locked ruff check . && uv run --locked ruff format --check . && uv run --locked ty check && uv run --locked pytest -ra && uv run --locked pytest tests -v && cd code-ingestion-pipeline && uv run --locked --project .. pytest tests -v` – passed (`ruff` 0 errors, 84 files formatted, `ty` 0 errors; unified `pytest -ra`: 275 passed, 30 skipped; `tests`: 130 passed, 14 skipped; `code-ingestion-pipeline/tests`: 145 passed, 16 skipped).
+- 2026-12-05 – repo root (Step 5 local checks): `python3 -m unittest discover -s scripts/sbom -p 'test_*.py'` (2 passed) and `python3 -m unittest discover -s scripts -p 'test_*.py'` (25 passed).
+- 2026-12-05 – `frontend/` (Step 5 local checks): `npm run lint && npm run typecheck && npm test && npm run build` – passed (`eslint` 0 errors, `tsc --noEmit` 0 errors, Vitest 12 files / 46 passed, `vite build` exit 0 in 772ms).
+- 2026-12-05 – whole-branch review (`bd6e037..33354fd`, fresh `pro` reviewer subagent): 0 Critical, 0 Important, 4 Minor (deferred/tracked).
 
 ## Noticed, out of scope
 
