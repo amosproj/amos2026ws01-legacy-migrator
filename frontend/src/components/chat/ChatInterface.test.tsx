@@ -348,4 +348,98 @@ describe('ChatInterface', () => {
 
     act(() => root.unmount());
   });
+
+  it('streams thinking and content deltas and keeps the partial answer when Stop is clicked mid-stream', async () => {
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamController = controller;
+          init?.signal?.addEventListener('abort', () => {
+            controller.error(new DOMException('Aborted', 'AbortError'));
+          });
+        },
+      });
+      return Promise.resolve(new Response(stream, { status: 200 }));
+    });
+
+    const { container, root } = renderChat('step-05-to-step-06');
+    enterQuery(container, 'Explain catalog extraction');
+    await act(async () => {});
+
+    expect(streamController).toBeDefined();
+    await act(async () => {
+      streamController?.enqueue(
+        encoder.encode(`${JSON.stringify({ type: 'thinking', text: 'Checking catalog routes...' })}\n`),
+      );
+    });
+
+    expect(container.textContent).toContain('Checking catalog routes...');
+
+    await act(async () => {
+      streamController?.enqueue(
+        encoder.encode(`${JSON.stringify({ type: 'content', text: 'Partial answer' })}\n`),
+      );
+    });
+
+    expect(container.textContent).toContain('Thought process');
+    expect(container.textContent).toContain('Partial answer');
+
+    const stopButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Stop'),
+    );
+    expect(stopButton).toBeDefined();
+
+    await act(async () => {
+      stopButton?.click();
+    });
+
+    expect(container.textContent).toContain('Partial answer');
+    expect(container.textContent).not.toContain('The LLM is warming up.');
+    expect(
+      Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Stop')),
+    ).toBeUndefined();
+    expect(
+      Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Query Graph'),
+      ),
+    ).toBeDefined();
+    expect(container.querySelector('.text-\\[\\#991b1b\\]')).toBeNull();
+
+    act(() => root.unmount());
+  });
+
+  it('renders HTTP ApiError and unreachable-backend error banners from real fetch failures', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'LLM provider request failed' }), { status: 502 }),
+    );
+
+    const { container, root } = renderChat('step-05-to-step-06');
+
+    await act(async () => {
+      enterQuery(container, 'Trigger HTTP 502');
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain(
+      'Backend returned HTTP 502: LLM provider request failed',
+    );
+    expect(container.textContent).not.toContain('Waiting for the LLM to start answering');
+
+    fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    await act(async () => {
+      enterQuery(container, 'Trigger network error');
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain(
+      'Backend unreachable. Is the backend running on port 8000?',
+    );
+    expect(container.textContent).not.toContain('Backend returned HTTP 502');
+
+    act(() => root.unmount());
+  });
 });
