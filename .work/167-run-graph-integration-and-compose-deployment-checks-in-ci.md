@@ -154,19 +154,27 @@ Low – touches only CI workflow definitions (`.github/workflows/backend-tests.y
 
 ## Current state
 
-Status: not started
-Next step: read the ticket above, confirm the behaviour to preserve and write the plan below.
-Blockers: none
+Status: planned (ready for implementation review)
+Next step: review the detailed plan in `docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integration-compose-checks.md` and start Task 1 (stack branch `167` onto `163-4-refactor-organise-test-discovery-and-verify-cata` and verify local baseline).
+Blockers: PR #174 (#163) is open (unmerged); mitigated during development by stacking onto branch `163` and rebasing onto `develop` once PR #174 merges.
 
 ## Plan
 
-<!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
-- [ ] 1. Reproduce the behaviour to preserve through one real caller (add a characterization test if coverage is missing)
-- [ ] 2. …
+Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integration-compose-checks.md`](../docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integration-compose-checks.md) (spec: [`docs/superpowers/specs/2026-12-05-issue-167-ci-graph-integration-compose-checks-design.md`](../docs/superpowers/specs/2026-12-05-issue-167-ci-graph-integration-compose-checks-design.md))
+
+- [ ] 1. Stack branch `167` onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) and verify #163 local backend + Neo4j integration baseline
+- [ ] 2. Update `.github/workflows/backend-tests.yml` (`workflow_dispatch`, PR-only `concurrency`, unified `uv run --locked pytest -ra`, consistent `uv run --locked` flags, `timeout-minutes`, and parallel `graph-integration` job) and validate locally
+- [ ] 3. Create `.github/workflows/compose-checks.yml` (parallel `compose-config` inline Python validator + `tester-scripts` Bash/ShellCheck/PowerShell AST checks) and verify positive + negative local checks
+- [ ] 4. Push stacked branch, open Draft PR targeting `develop`, verify green runs + temporary red `graph-integration` negative test (then reset `--force-with-lease` for clean history)
+- [ ] 5. Rebase onto `develop` after PR #174 merges, verify clean diff + green CI, run `work_package.py finish`, and mark PR ready for review
+- [ ] 6. Post-merge: run throwaway overlay-only Draft PR check (`docker-compose.tester.linux.yml`), link Actions run on issue #167, and close without merging
 
 ## Decisions
 
-<!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
+- 2026-12-05 – Stack `167-run-graph-integration-and-compose-deployment-checks-in-ci` onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`, PR #174) during implementation and testing, then rebase onto `develop` once PR #174 merges. Why: PR #174 is still open and delivers unified `testpaths` and `backend/scripts/verify_catalog_neo4j.py` (`uv run --locked python scripts/verify_catalog_neo4j.py`, already covered by `backend/**`). Rejected waiting idle or splitting `compose-checks.yml` first.
+- 2026-12-05 – Use `uv run --locked` consistently across all commands in `.github/workflows/backend-tests.yml`, add PR-only `concurrency` (`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`), and add `timeout-minutes` (`10` for `test`, `15` for `graph-integration`). Why: aligns with `Documentation/development/testing.md`, prevents hung Neo4j image pulls from stalling runners, and preserves push runs on `develop`/`main`.
+- 2026-12-05 – Implement `.github/workflows/compose-checks.yml` with a single inline `python3` validator in parallel job `compose-config` (plus parallel job `tester-scripts`, each `timeout-minutes: 5`), validating the 6 post-#148 Compose combinations plus `docker-compose.yml` with `--env-file .env.example`, guarding both `docker-compose*.yml` and `docker-compose*.yaml`, asserting non-vacuous repo-relative bind-mount checks, and hardening `pwsh` AST parsing with `$ErrorActionPreference="Stop"` and `(Resolve-Path "run-tester.ps1").Path`. Why: honors the strict `.github/workflows/` boundary (no new files under `scripts/`), ensures `.env.example` trigger runs actually parse `.env.example`, separates Compose vs. launcher failures in GitHub PR checks, and avoids duplicated matrix lists. Rejected helper scripts in `scripts/`, pure Bash+`jq` loops, and single-job layout.
+- 2026-12-05 – Verify green CI and the temporary negative `graph-integration` failure on a Draft PR targeting `develop` from the stacked branch, then clean up the negative commit with `git reset --hard HEAD~1` and `git push --force-with-lease`. Why: brand-new workflows cannot be triggered via `workflow_dispatch` before reaching the default branch, and resetting the temporary commit keeps branch history clean. Rejected `git revert` cluttering history.
 
 ## Validation log
 
