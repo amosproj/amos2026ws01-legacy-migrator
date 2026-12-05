@@ -154,8 +154,8 @@ Low – touches only CI workflow definitions (`.github/workflows/backend-tests.y
 
 ## Current state
 
-Status: in progress (Task 2 complete; starting Task 3)
-Next step: create `.github/workflows/compose-checks.yml` with parallel `compose-config` (inline Python validator for coverage, `config -q`, `--env-file .env.example`, and repo-relative bind mounts) and `tester-scripts` (Bash/ShellCheck/PowerShell AST), then verify positive and negative local checks.
+Status: in progress (Task 3 complete; starting Step 5 full checks and whole-branch review before Task 4 Draft PR CI verification)
+Next step: run Step 5 project checks locally and complete fresh whole-branch code review before pushing stacked branch `167` to a Draft PR targeting `develop` for Task 4.
 Blockers: PR #174 (#163) is open (unmerged); branch `167` is stacked onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) until PR #174 merges into `develop`.
 
 ## Plan
@@ -164,7 +164,7 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 
 - [x] 1. Stack branch `167` onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) and verify #163 local backend + Neo4j integration baseline
 - [x] 2. Update `.github/workflows/backend-tests.yml` (`workflow_dispatch`, PR-only `concurrency`, unified `uv run --locked pytest -ra`, consistent `uv run --locked` flags, `timeout-minutes`, and parallel `graph-integration` job) and validate locally
-- [ ] 3. Create `.github/workflows/compose-checks.yml` (parallel `compose-config` inline Python validator + `tester-scripts` Bash/ShellCheck/PowerShell AST checks) and verify positive + negative local checks
+- [x] 3. Create `.github/workflows/compose-checks.yml` (parallel `compose-config` inline Python validator + `tester-scripts` Bash/ShellCheck/PowerShell AST checks) and verify positive + negative local checks
 - [ ] 4. Push stacked branch, open Draft PR targeting `develop`, verify green runs + temporary red `graph-integration` negative test (then reset `--force-with-lease` for clean history)
 - [ ] 5. Rebase onto `develop` after PR #174 merges, verify clean diff + green CI, run `work_package.py finish`, and mark PR ready for review
 - [ ] 6. Post-merge: run throwaway overlay-only Draft PR check (`docker-compose.tester.linux.yml`), link Actions run on issue #167, and close without merging
@@ -183,6 +183,9 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 - 2026-12-05 – `backend/`: `uv run --locked python scripts/verify_catalog_neo4j.py` (with `REFERENCE_SOURCE` unset, live Docker `neo4j:2026.10.2`, `MockLlmProvider`, no Ollama) – passed (`3 passed in 3.02s`, `Verified 3 Catalog Neo4j integration tests with 0 skips.`); `docker ps -a --filter name=sunsettracker-catalog-verify-` showed 0 leftover containers.
 - 2026-12-05 – repo root: PyYAML structure validation of `.github/workflows/backend-tests.yml` – failed RED before edit (`missing workflow_dispatch`), then passed GREEN after edit (`workflow_dispatch`, `permissions: contents: read`, PR-only `concurrency`, parallel `test` + `graph-integration`, `timeout-minutes` 10/15, no `continue-on-error`, unified `uv run --locked pytest -ra`, verbatim `uv run --locked python scripts/verify_catalog_neo4j.py`).
 - 2026-12-05 – `backend/`: `uv run --locked python -m compileall -q app shared_contracts code-ingestion-pipeline/src` and FastAPI `TestClient(app).get('/api/health')` – passed (200 OK).
+- 2026-12-05 – repo root: PyYAML structure validation of `.github/workflows/compose-checks.yml` – failed RED before creation (`FileNotFoundError`), then passed GREEN after creation (`workflow_dispatch`, `permissions: contents: read`, PR-only `concurrency`, parallel `compose-config` + `tester-scripts`, `timeout-minutes: 5`, hardened `pwsh` AST command).
+- 2026-12-05 – repo root: executed extracted inline `compose-config` validator from `.github/workflows/compose-checks.yml` – positive run passed (`dev`, `dev+env-example`, `dev+graph`, `tester+reference`, `tester+linux+reference`, `tester+remote`, `tester+linux+remote`; 3 repo-relative bind mounts verified: `backend/code-ingestion-pipeline/config/github_known_hosts`, `backend/code-ingestion-pipeline/config/reference-source.yaml`, `backend/code-ingestion-pipeline/tester_ingest.py`); all 4 negative checks exited 1 as expected (uncovered `docker-compose.dummy.yml`, uncovered `docker-compose.dummy.yaml`, missing bind mount `tester_ingest_MISSING.py`, malformed `.env.example`), followed by restored clean positive pass.
+- 2026-12-05 – repo root: `bash -n run-tester.sh` and `git diff origin/develop -- .github/workflows/container-images.yml .github/workflows/sbom.yml .github/workflows/frontend-tests.yml .github/workflows/work-files-guard.yml scripts/` – passed (exit 0, zero diff; `shellcheck` and `pwsh` are not installed locally on macOS and will be verified on `ubuntu-latest` in Task 4).
 
 ## Noticed, out of scope
 
