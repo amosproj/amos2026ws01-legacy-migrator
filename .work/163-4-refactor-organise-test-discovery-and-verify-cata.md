@@ -116,6 +116,7 @@ Blockers: none
 - 2026-12-03 – `backend/`: `DOCKER_HOST=unix:///nonexistent.sock uv run --locked python scripts/verify_catalog_neo4j.py` – exited 1 with actionable Docker connection error.
 - 2026-12-03 – repo root: `python3 -m unittest discover -s scripts/sbom -p 'test_*.py'` (2 passed) and `python3 -m unittest discover -s scripts -p 'test_*.py'` (25 passed).
 - 2026-12-03 – `frontend/`: `npm run lint && npm run typecheck && npm test` (12 files, 46 passed) and `npm run build` (exited 0).
+- 2026-12-05 – `backend/` (post code-review fixes): `uv run --locked --no-sync ruff check . && uv run --locked --no-sync ruff format --check . && uv run --locked --no-sync ty check` (0 errors, 84 files formatted); `uv run --locked --no-sync pytest -ra` (275 passed, 30 skipped, 0 failed; 305 collected); `uv run --locked --no-sync python scripts/verify_catalog_neo4j.py` (live Docker Neo4j, exited 0, 3 passed in 2.17s, 0 skips).
 
 ## Noticed, out of scope
 

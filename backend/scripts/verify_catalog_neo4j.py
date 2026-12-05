@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
@@ -29,14 +31,21 @@ NEO4J_PASSWORD = "change-this"
 NEO4J_AUTH = (NEO4J_USER, NEO4J_PASSWORD)
 READY_TIMEOUT_SECONDS = 90.0
 READY_POLL_SECONDS = 1.0
+REQUIRED_NEO4J_TESTS = (
+    "test_chat_returns_catalog_route_citations_and_passes_excerpts_to_provider",
+    "test_chat_streams_commit_sha_mismatch_before_calling_model",
+)
 STRIPPED_ENV_VARS = (
     "REFERENCE_SOURCE",
+    "NEO4J_URI",
     "LLM_BASE_URL",
     "LLM_NAME",
     "LLM_API_KEY",
     "LLM_EXTRA_BODY",
+    "LLM_TIMEOUT_SECONDS",
     "GRAPH_RUN_DIR",
     "SOURCE_LOAD_RESULT",
+    "PYTEST_ADDOPTS",
 )
 _PORT_PATTERN = re.compile(r":(\d+)\s*$")
 
@@ -72,7 +81,8 @@ def start_neo4j_container(name: str, *, run_cmd: CommandRunner = subprocess.run)
             f"Docker failed to start disposable Neo4j ({NEO4J_IMAGE}): {detail}. "
             "Ensure the Docker daemon is running."
         )
-    container_id = result.stdout.strip()
+    stdout_lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    container_id = stdout_lines[-1] if stdout_lines else ""
     if not container_id:
         raise RuntimeError("Docker started Neo4j without returning a container ID.")
     return container_id
@@ -89,18 +99,57 @@ def resolve_bolt_uri(container_id: str, *, run_cmd: CommandRunner = subprocess.r
     if result.returncode != 0:
         detail = result.stderr.strip() or f"exit code {result.returncode}"
         raise RuntimeError(f"Could not read Neo4j Bolt port for {container_id}: {detail}")
-    for line in result.stdout.splitlines():
-        match = _PORT_PATTERN.search(line.strip())
-        if match:
+    fallback_port: str | None = None
+    for raw_line in result.stdout.splitlines():
+        line = raw_line.strip()
+        match = _PORT_PATTERN.search(line)
+        if not match:
+            continue
+        if line.startswith(("127.0.0.1:", "0.0.0.0:")):
             return f"bolt://127.0.0.1:{match.group(1)}"
+        if fallback_port is None:
+            fallback_port = match.group(1)
+    if fallback_port is not None:
+        return f"bolt://127.0.0.1:{fallback_port}"
     raise RuntimeError(
         f"Could not parse published Neo4j Bolt port from `docker port` output: {result.stdout!r}"
     )
 
 
 def _default_connectivity_check(bolt_uri: str) -> None:
-    with GraphDatabase.driver(bolt_uri, auth=NEO4J_AUTH, connection_timeout=5.0) as driver:
-        driver.verify_connectivity()
+    with (
+        GraphDatabase.driver(bolt_uri, auth=NEO4J_AUTH, connection_timeout=5.0) as driver,
+        driver.session(database="neo4j") as session,
+    ):
+        session.run("RETURN 1").consume()
+
+
+def _is_container_running(container_id: str, *, run_cmd: CommandRunner = subprocess.run) -> bool:
+    try:
+        result = run_cmd(
+            ["docker", "inspect", "-f", "{{.State.Running}}", container_id],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return True
+    return not (result.returncode == 0 and result.stdout.strip().lower() == "false")
+
+
+def _read_container_logs(container_id: str, *, run_cmd: CommandRunner = subprocess.run) -> str:
+    try:
+        result = run_cmd(
+            ["docker", "logs", "--tail", "30", container_id],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    if result.returncode != 0:
+        return ""
+    return "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
 
 
 def wait_for_neo4j(
@@ -109,10 +158,11 @@ def wait_for_neo4j(
     timeout: float = READY_TIMEOUT_SECONDS,
     poll_interval: float = READY_POLL_SECONDS,
     check_connectivity: Callable[[str], None] = _default_connectivity_check,
+    is_container_running: Callable[[], bool] | None = None,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Poll Neo4j Bolt connectivity until ready or the timeout expires."""
+    """Poll Neo4j database readiness until it answers queries or the timeout expires."""
     deadline = monotonic() + timeout
     last_error: Exception | None = None
     while True:
@@ -121,6 +171,10 @@ def wait_for_neo4j(
             return
         except (Neo4jError, DriverError, OSError) as exc:
             last_error = exc
+            if is_container_running is not None and not is_container_running():
+                raise RuntimeError(
+                    f"Neo4j container exited before becoming ready at {bolt_uri}: {last_error}"
+                ) from exc
             if monotonic() >= deadline:
                 raise RuntimeError(
                     f"Neo4j did not become ready at {bolt_uri} within {timeout:.0f}s: {last_error}"
@@ -129,10 +183,10 @@ def wait_for_neo4j(
 
 
 def remove_container(container_id: str, *, run_cmd: CommandRunner = subprocess.run) -> None:
-    """Remove only the disposable container started by this invocation."""
+    """Remove only the disposable container and its anonymous volumes."""
     try:
         result = run_cmd(
-            ["docker", "rm", "-f", container_id],
+            ["docker", "rm", "-f", "-v", container_id],
             capture_output=True,
             text=True,
             check=False,
@@ -159,7 +213,7 @@ def build_pytest_env(base_env: Mapping[str, str], bolt_uri: str) -> dict[str, st
 
 
 def check_junit_report(junit_path: Path) -> tuple[int, str | None]:
-    """Verify the JUnit XML report ran at least one test with zero skips or failures."""
+    """Verify required Catalog Neo4j tests ran and passed with zero skips or failures."""
     if not junit_path.is_file():
         return 0, f"Pytest did not produce a JUnit report at {junit_path}."
     try:
@@ -169,10 +223,13 @@ def check_junit_report(junit_path: Path) -> tuple[int, str | None]:
 
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite") or [root]
 
-    tests = sum(int(suite.attrib.get("tests", 0)) for suite in suites)
-    failures = sum(int(suite.attrib.get("failures", 0)) for suite in suites)
-    errors = sum(int(suite.attrib.get("errors", 0)) for suite in suites)
-    skipped = sum(int(suite.attrib.get("skipped", 0)) for suite in suites)
+    try:
+        tests = sum(int(suite.attrib.get("tests", 0)) for suite in suites)
+        failures = sum(int(suite.attrib.get("failures", 0)) for suite in suites)
+        errors = sum(int(suite.attrib.get("errors", 0)) for suite in suites)
+        skipped = sum(int(suite.attrib.get("skipped", 0)) for suite in suites)
+    except ValueError as exc:
+        return 0, f"Malformed numeric attribute in pytest JUnit report {junit_path}: {exc}"
 
     if tests <= 0:
         return tests, "Expected Catalog Neo4j integration tests to run, but 0 tests executed."
@@ -180,6 +237,22 @@ def check_junit_report(junit_path: Path) -> tuple[int, str | None]:
         return tests, f"{skipped} required Catalog Neo4j test(s) were skipped."
     if failures > 0 or errors > 0:
         return tests, f"Catalog Neo4j verification failed ({failures} failures, {errors} errors)."
+
+    passed_names = {
+        name
+        for suite in suites
+        for testcase in suite.findall("testcase")
+        if (name := testcase.attrib.get("name"))
+        and testcase.find("skipped") is None
+        and testcase.find("failure") is None
+        and testcase.find("error") is None
+    }
+    missing = [name for name in REQUIRED_NEO4J_TESTS if name not in passed_names]
+    if missing:
+        return (
+            tests,
+            f"Required Catalog Neo4j test(s) did not pass: {', '.join(missing)}.",
+        )
     return tests, None
 
 
@@ -201,16 +274,36 @@ def run_verification(
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    previous_sigterm: Any = None
+    install_sigterm = hasattr(signal, "SIGTERM") and (
+        threading.current_thread() is threading.main_thread()
+    )
+    if install_sigterm:
+
+        def _handle_sigterm(_signum: int, _frame: Any) -> None:
+            raise SystemExit(143)
+
+        previous_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+
     try:
-        bolt_uri = resolve_bolt_uri(container_id, run_cmd=run_cmd)
-        wait_for_neo4j(
-            bolt_uri,
-            timeout=timeout,
-            poll_interval=poll_interval,
-            check_connectivity=check_connectivity,
-            monotonic=monotonic,
-            sleep=sleep,
-        )
+        try:
+            bolt_uri = resolve_bolt_uri(container_id, run_cmd=run_cmd)
+            wait_for_neo4j(
+                bolt_uri,
+                timeout=timeout,
+                poll_interval=poll_interval,
+                check_connectivity=check_connectivity,
+                is_container_running=lambda: _is_container_running(container_id, run_cmd=run_cmd),
+                monotonic=monotonic,
+                sleep=sleep,
+            )
+        except RuntimeError as exc:
+            logs = _read_container_logs(container_id, run_cmd=run_cmd)
+            print(f"Error: {exc}", file=sys.stderr)
+            if logs:
+                print(f"Neo4j container logs:\n{logs}", file=sys.stderr)
+            return 1
+
         env = build_pytest_env(os.environ if base_env is None else base_env, bolt_uri)
         with tempfile.TemporaryDirectory(prefix="catalog-neo4j-verify-") as temp_dir:
             junit_path = Path(temp_dir) / "junit.xml"
@@ -231,11 +324,12 @@ def run_verification(
                 return 1
         print(f"Verified {test_count} Catalog Neo4j integration tests with 0 skips.")
         return 0
-    except RuntimeError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
     finally:
-        remove_container(container_id, run_cmd=run_cmd)
+        try:
+            remove_container(container_id, run_cmd=run_cmd)
+        finally:
+            if install_sigterm:
+                signal.signal(signal.SIGTERM, previous_sigterm)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

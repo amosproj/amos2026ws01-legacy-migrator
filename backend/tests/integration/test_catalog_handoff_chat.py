@@ -17,7 +17,11 @@ from app.source_loader_adapter import LoaderFragmentFetcher
 from migration_assistant.adapters.outbound.relationship_handoff import read_relationship_handoff
 from migration_assistant.api import persist_handoff
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
-from shared_contracts.records import SnapshotIdentity, SymbolObservationFact
+from shared_contracts.records import (
+    SnapshotIdentity,
+    SymbolObservationFact,
+    UnresolvedSymbolObservationFact,
+)
 
 FIXTURE_DIR = Path(__file__).parents[1] / "fixtures/catalog-step-06-handoff"
 REPOSITORY = "legacy-example-catalog-service"
@@ -53,6 +57,8 @@ def test_catalog_handoff_fixture_is_self_consistent() -> None:
         if isinstance(entity, SymbolObservationFact):
             assert entity.repo_id == REPOSITORY
             assert entity.source_span.commit_sha == COMMIT_SHA
+        elif isinstance(entity, UnresolvedSymbolObservationFact):
+            assert entity.repo_id == REPOSITORY
 
     for relationship in handoff.all_relationships.values():
         assert relationship.snapshot_id == identity.snapshot_id
@@ -86,8 +92,8 @@ def persisted_catalog_handoff(
         monkeypatch.delenv(var, raising=False)
 
     handoff = persist_handoff(FIXTURE_DIR)
-    assert handoff.issues == ()
     try:
+        assert handoff.issues == ()
         yield handoff
     finally:
         with GraphDatabase.driver(uri, auth=("neo4j", "change-this")) as driver:

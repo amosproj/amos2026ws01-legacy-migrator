@@ -2,7 +2,7 @@
 
 Single reference for running automated tests, static checks, and Neo4j integration verification across the repository.
 
-> **Launcher verification**: Tests and checks for the developer and tester launchers (`backend/run.sh`, `backend/run.ps1`, `frontend/start.sh`, `scripts/manual_acceptance_test.sh`) are owned by #160.
+> **Launcher verification**: Tests and checks for the developer and tester launchers (`run-tester.sh`, `run-tester.ps1`, `backend/run.sh`, `backend/run.ps1`, `frontend/start.sh`) are owned by #160. `scripts/manual_acceptance_test.sh` is the manual acceptance smoke script for #31.
 
 ## Test suites and checks
 
@@ -11,7 +11,7 @@ Single reference for running automated tests, static checks, and Neo4j integrati
 | Unified backend suite (API + ingestion) | `backend/tests/`, `backend/code-ingestion-pipeline/tests/` | `backend/` | `uv run --locked pytest -ra` | `uv sync --locked` in `backend/` |
 | Backend query API tests only | `backend/tests/` | `backend/` | `uv run --locked pytest tests -v` | `uv sync --locked` in `backend/` |
 | Code ingestion pipeline tests only | `backend/code-ingestion-pipeline/tests/` | `backend/code-ingestion-pipeline/` | `uv run --locked --project .. pytest tests -v` | `uv sync --locked` in `backend/` |
-| Backend lint, format, typecheck, and startup | `backend/` | `backend/` | `uv run --locked ruff check . && uv run --locked ruff format --check . && uv run --locked ty check` | `uv sync --locked` in `backend/` |
+| Backend lint, format, and typecheck | `backend/` | `backend/` | `uv run --locked ruff check . && uv run --locked ruff format --check . && uv run --locked ty check` | `uv sync --locked` in `backend/` |
 | Recorded-export Catalog Neo4j check | `backend/tests/integration/test_catalog_handoff_chat.py` | `backend/` | `uv run --locked python scripts/verify_catalog_neo4j.py` | Docker + locked backend env (no private checkout, GitHub credentials, or Ollama) |
 | Ingestion Neo4j persistence tests | `backend/code-ingestion-pipeline/tests/test_neo4j_persistence.py` | `backend/` | `NEO4J_TEST_URI=bolt://127.0.0.1:17687 uv run --locked pytest code-ingestion-pipeline/tests/test_neo4j_persistence.py -q` | Disposable Neo4j (`NEO4J_AUTH=neo4j/test-only-password`) |
 | Frontend Vitest & build checks (owned by #157) | `frontend/src/**/*.test.{ts,tsx}` | `frontend/` | `npm ci && npm run lint && npm run typecheck && npm test && npm run build` | Node.js 20 or 22 + npm |
@@ -48,13 +48,13 @@ uv run --locked python scripts/verify_catalog_neo4j.py
 This zero-flag runner:
 
 1. Starts a disposable `neo4j:2026.10.2` container on an ephemeral `127.0.0.1` port with `--tmpfs /data` and `NEO4J_AUTH=neo4j/change-this`.
-2. Polls Bolt connectivity until Neo4j is ready.
-3. Strips host `REFERENCE_SOURCE` and `LLM_*` environment overrides and runs `tests/integration/test_catalog_handoff_chat.py` against the committed [`backend/tests/fixtures/catalog-step-06-handoff/`](../../backend/tests/fixtures/catalog-step-06-handoff/README.md) fixture:
+2. Polls `database="neo4j"` with `RETURN 1` until Neo4j is ready to serve queries (failing fast with container logs if the container exits early).
+3. Strips host overrides (`REFERENCE_SOURCE`, `NEO4J_URI`, `LLM_*`, `GRAPH_RUN_DIR`, `SOURCE_LOAD_RESULT`, `PYTEST_ADDOPTS`) and runs `tests/integration/test_catalog_handoff_chat.py` against the committed [`backend/tests/fixtures/catalog-step-06-handoff/`](../../backend/tests/fixtures/catalog-step-06-handoff/README.md) fixture:
    - Imports the fixture through `persist_handoff`.
    - Exercises `POST /api/chat` with `MockLlmProvider`, verifying pinned citations at `ProductResource.java:28` (`L28-L100`) and `CategoryResource.java:17` (`L17-L49`) and matching excerpts passed to the model provider.
    - Exercises a temporary modified `sources.jsonl` copy and verifies `commit_sha_mismatch` is streamed before the model is called.
-4. Parses the JUnit XML report and exits non-zero if Docker or Neo4j is unavailable, 0 tests ran, any required test was skipped, or any assertion failed.
-5. Removes only the disposable Neo4j container it created (even on failure).
+4. Parses the JUnit XML report and exits non-zero if Docker or Neo4j is unavailable, 0 tests ran, any required Neo4j test was skipped or deselected, or any assertion failed.
+5. Removes only the disposable Neo4j container it created and its anonymous volumes (`docker rm -f -v`), including on failure or `SIGTERM`.
 
 ### 2. Fresh ingestion against a local reference checkout (opt-in)
 
