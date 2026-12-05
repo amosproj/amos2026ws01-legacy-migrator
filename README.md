@@ -13,6 +13,7 @@ loads the graph into Neo4j, and serves the chat at <http://localhost:3000>.
 ## Develop from source
 
 - [Development setup](SETUP.md#development-setup)
+- [Testing guide](Documentation/development/testing.md)
 - [Backend (FastAPI)](backend/README.md)
 - [Frontend (React)](frontend/README.md)
 - [Build and publish Docker images](Documentation/containers.md)

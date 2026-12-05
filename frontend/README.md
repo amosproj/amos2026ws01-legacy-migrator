@@ -48,6 +48,10 @@ The application runs at **`http://localhost:3000`**.
 ## Verification & Build
 
 ```bash
+npm run lint
 npm run typecheck
+npm test
 npm run build
 ```
+
+See the [testing guide](../Documentation/development/testing.md) for all repository test suites and prerequisites.
