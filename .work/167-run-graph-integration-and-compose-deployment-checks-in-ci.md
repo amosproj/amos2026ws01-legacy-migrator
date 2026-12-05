@@ -1,0 +1,177 @@
+# #167 5 - Refactor: Run graph integration and Compose deployment checks in CI
+
+Issue: https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/167 · Branch: `167-run-graph-integration-and-compose-deployment-checks-in-ci` · Base: `develop@be7369f`
+
+<!--
+Working state for the developer and coding agents on this ticket.
+Created by `python3 scripts/work_package.py start`. Lives only on the feature branch.
+Run `python3 scripts/work_package.py finish` before marking the PR ready for review
+to print Decisions, Validation log and Noticed, out of scope for the PR description
+and remove this file in a signed-off commit (CI warns on Draft PRs and blocks
+ready-for-review PRs that still contain .work/).
+
+Rules for agents:
+- Read this file at the start of every session. "Ticket" holds a copy of the issue
+  description and the work package comment, so you do not need GitHub access.
+  Ask the developer whether the issue has changed since it was copied.
+- Rewrite "Current state" after every completed step. Do not append to it.
+- Append to "Decisions" and "Validation log". Never delete entries.
+- Only tick a plan step after a matching Validation log entry exists.
+- Put unrelated problems under "Noticed, out of scope" instead of fixing them.
+-->
+
+## Ticket
+
+### Issue description
+
+#### User story
+1. As a SunsetTracker developer,
+2. I want / need GitHub Actions to run the reproducible Neo4j graph integration check on backend changes and validate Compose configurations and tester scripts when overlays or launchers change,
+3. So that regressions in graph-backed citations, Compose overlays, or tester launchers are caught before merge without disrupting image publication or SBOM generation.
+
+#### Acceptance criteria
+* `.github/workflows/backend-tests.yml` updates its unit-test step to the unified `uv run --locked pytest -ra` discovery from #163 (covering both `backend/tests/` and `backend/code-ingestion-pipeline/tests/` with visible skip reasons), adds `workflow_dispatch` and `concurrency`, and adds a parallel `graph-integration` job that runs the documented Neo4j integration command delivered by #163 verbatim on `pull_request` and `push` to `develop` and `main` whenever `backend/**`, `.github/workflows/backend-tests.yml`, or the #163 integration command file changes.
+* The `graph-integration` job reports a failure if Neo4j cannot start, the required Catalog citation or `commit_sha_mismatch` check fails, or the required integration test is unexpectedly skipped. It runs without private reference repositories, GitHub credentials, or Ollama.
+* A new workflow `.github/workflows/compose-checks.yml` runs fast, static deployment checks on `pull_request` and `push` to `develop` and `main` (plus `workflow_dispatch`) when any `docker-compose*.yml`, `run-tester.sh`, `run-tester.ps1`, `.env.example`, `backend/code-ingestion-pipeline/tester_ingest.py`, `backend/code-ingestion-pipeline/config/**`, or `.github/workflows/compose-checks.yml` changes:
+  * Validates every supported base-and-overlay Compose combination present on `develop` via `docker compose -f ... config -q` (supplying placeholder values for required `${VAR:?}` variables such as `GRAPH_RUN_DIR` and `REFERENCE_SOURCE`) and fails if any root `docker-compose*.yml` file is omitted from validation.
+  * Verifies that every repository-relative host bind-mount path resolved from those Compose configurations exists on disk.
+  * Validates tester script syntax with `bash -n` and `shellcheck -S warning` on `run-tester.sh` and PowerShell AST parsing via `pwsh` on `run-tester.ps1`.
+* A PR changing only a tester Compose overlay triggers `compose-checks.yml` and passes without triggering `container-images.yml` or `sbom.yml`.
+* `.github/workflows/container-images.yml` (Dockerfile lint, image builds, GHCR publication, provenance attestation, and `v*` tag triggers) and `.github/workflows/sbom.yml` (SBOM generation, conformance, license gate, and attestation) remain unchanged and passing.
+* All existing CI checks (`Backend checks`, `Frontend checks`, `Container images`, `SBOM and legal notices`, and `Work files guard`) continue to pass.
+
+#### Definition of done (DoD)
+* Linked as a direct sub-issue of #153, marked as **blocked by** #163, with one completed `## Refactoring work package` comment covering scope, behaviour to preserve, dependencies, and repeatable validation.
+* Reviewed PR merged into `develop` recording the validation commands, observed results, a passing GitHub Actions run where the Neo4j integration test actually executed, and evidence that an overlay-only PR triggers `compose-checks.yml` without triggering image builds. Any `.work/` tracking file is removed before merge.
+
+#### DoD general criteria
+* Feature has been fully implemented
+* Feature has been merged into the mainline
+* All acceptance criteria were met
+* Product owner approved features
+* All tests are passing
+* Developers agreed to release
+
+### Refactoring work package
+
+#### Problem
+
+CI currently misses two classes of regressions that break the demo and tester workflow:
+
+* `.github/workflows/backend-tests.yml` runs without a Neo4j instance and invokes two separate `pytest` commands (`tests` and `code-ingestion-pipeline/tests`) with `-v`. As a result, graph-backed chat citation and `commit_sha_mismatch` regressions are never caught in CI, and skipped integration tests pass silently.
+* `.github/workflows/container-images.yml` only triggers on `backend/**`, `frontend/**`, `docker-compose.yml`, and its own workflow file, and performs no Compose configuration validation. Changes to `docker-compose.graph.yml`, `docker-compose.tester*.yml`, `run-tester.sh`, `run-tester.ps1`, or mounted tester scripts/configs can break Compose merges, bind-mount paths, or shell/PowerShell syntax without triggering any CI check.
+
+#### Behaviour to preserve
+
+* **Backend checks (`.github/workflows/backend-tests.yml`):** Continues running Python 3.12, `uv sync --locked`, `ruff check .`, `ruff format --check .`, `ty check`, both backend unit test suites, `compileall`, and the FastAPI `/api/health` startup check on `pull_request` and `push` to `develop` and `main`.
+* **Container image builds & publishing (`.github/workflows/container-images.yml`):** Continues linting both Dockerfiles with `hadolint`, building `backend` and `frontend` images on PRs, and publishing + attesting images to GHCR on pushes to `develop`, `main`, and `v*` tags.
+* **SBOM & legal notices (`.github/workflows/sbom.yml`):** Continues generating SPDX 3.0.1 SBOMs, checking BSI conformance and permissive licenses, uploading artifacts, and attesting on pushes to `develop` and `main`.
+* **Other CI guards:** `.github/workflows/frontend-tests.yml` and `.github/workflows/work-files-guard.yml` remain unchanged.
+* **Runtime & test scope:** No changes to application code, Compose files, tester scripts, or local developer commands; `backend/code-ingestion-pipeline/tests/test_neo4j_persistence.py` remains opt-in as left by #163.
+* **Consumers:** All PRs and pushes targeting `develop` and `main`, release tags (`v*`), release managers promoting `develop` to `main`, and developers triggering manual runs via `workflow_dispatch`.
+
+#### Scope
+
+* **Owns:** `.github/workflows/backend-tests.yml` and `.github/workflows/compose-checks.yml` (new).
+* **Design boundary:**
+  * Keep all changes inside `.github/workflows/` (no new helper scripts under `scripts/`, avoiding ownership overlap with #165, and no edits to `.github/workflows/container-images.yml` or `.github/workflows/sbom.yml`).
+  * Both workflows keep least-privilege `permissions: contents: read` and configure `concurrency` (cancel in-progress PR runs, preserving pushes to `develop`/`main`) and `workflow_dispatch`.
+  * In `backend-tests.yml`, add a parallel `graph-integration` job that sets up `uv` and Python 3.12 (`uv sync --locked`) and invokes the final documented integration command recorded by #163 verbatim (never wrapping it with `continue-on-error` or duplicating Neo4j setup logic in YAML). If #163 places its command script outside `backend/`, add that path to `backend-tests.yml`'s `paths:` filter.
+  * Keep `compose-checks.yml` fast and static (no Docker image builds or live Compose stack boots). Validate every supported Compose combination present on `develop` at implementation time (coordinating with #148 / PR #154, which replaces `docker-compose.tester.export.yml` with `docker-compose.tester.reference.yml` and `docker-compose.tester.remote.yml`):
+    * Development: `docker-compose.yml`, and `docker-compose.yml` + `docker-compose.graph.yml` (with `GRAPH_RUN_DIR=/tmp`).
+    * Tester: every supported combination of `docker-compose.tester.yml` with the tester overlays present on `develop` (e.g., pre-#148: `export`, `linux`; post-#148: `reference`, `linux` + `reference`, `remote`, `linux` + `remote`, supplying `REFERENCE_SOURCE=/tmp` where required).
+    * Coverage guard: fail if any `docker-compose*.yml` file at the repository root is not included in at least one validated combination.
+    * Bind-mount guard: parse `docker compose -f ... config --format json` with `python3` and assert that every bind-mount source resolving inside the repository root exists on disk.
+    * Script checks: run `bash -n run-tester.sh`, `shellcheck -S warning run-tester.sh`, and a `pwsh -NoProfile` AST parse check on `run-tester.ps1`.
+* **Out of scope:** Implementing or changing the integration test, fixture, or integration command (#163); unifying or running `test_neo4j_persistence.py` in CI; booting live Compose stacks in CI; modifying `.github/workflows/container-images.yml` or `.github/workflows/sbom.yml`; changing Compose overlays or tester launchers (#148, #160); documentation restructuring (#164); repository path moves (#165).
+
+#### Depends on
+
+* **Blocked by #163** (package 4 delivers the unified `uv run --locked pytest -ra` discovery and the self-contained Docker/Neo4j Catalog integration command consumed verbatim by CI; wait for #163 to merge into `develop` and record its final command here before starting).
+* **Related (not a hard blocker):** #148 (PR #154 replaces `docker-compose.tester.export.yml` with `docker-compose.tester.reference.yml` and `docker-compose.tester.remote.yml`; match `compose-checks.yml`'s overlay matrix to whichever tester overlays are on `develop` when implementing).
+
+#### Validation
+
+1. **Local backend parity and integration check (from `backend/`):**
+
+```bash
+cd backend
+uv sync --locked
+uv run ruff check .
+uv run ruff format --check .
+uv run ty check
+uv run --locked pytest -ra
+```
+
+   * Confirm `uv run --locked pytest -ra` collects both `tests/` and `code-ingestion-pipeline/tests/` and displays actionable skip reasons.
+   * Run the exact integration command recorded by #163 with `REFERENCE_SOURCE` unset and Ollama stopped; confirm it imports the committed Catalog handoff into an isolated Neo4j container, passes both the `ProductResource.java:28` / `CategoryResource.java:17` citation check and `commit_sha_mismatch`, and cleans up its container.
+
+2. **Local Compose, bind-mount, and tester-script checks (from repository root):**
+
+```bash
+# Development combinations
+docker compose -f docker-compose.yml config -q
+GRAPH_RUN_DIR=/tmp docker compose -f docker-compose.yml -f docker-compose.graph.yml config -q
+
+# Tester combinations (run the combinations matching the overlays present on develop)
+# Pre-#148:
+REFERENCE_SOURCE=/tmp docker compose -f docker-compose.tester.yml -f docker-compose.tester.export.yml config -q
+REFERENCE_SOURCE=/tmp docker compose -f docker-compose.tester.yml -f docker-compose.tester.linux.yml config -q
+# Post-#148:
+REFERENCE_SOURCE=/tmp docker compose -f docker-compose.tester.yml -f docker-compose.tester.reference.yml config -q
+REFERENCE_SOURCE=/tmp docker compose -f docker-compose.tester.yml -f docker-compose.tester.linux.yml -f docker-compose.tester.reference.yml config -q
+docker compose -f docker-compose.tester.yml -f docker-compose.tester.remote.yml config -q
+docker compose -f docker-compose.tester.yml -f docker-compose.tester.linux.yml -f docker-compose.tester.remote.yml config -q
+
+# Tester launcher syntax checks
+bash -n run-tester.sh
+shellcheck -S warning run-tester.sh
+pwsh -NoProfile -Command '$t=$null;$e=$null;[System.Management.Automation.Language.Parser]::ParseFile("run-tester.ps1",[ref]$t,[ref]$e)|Out-Null;if($e.Count){$e|ForEach-Object{Write-Error $_.ToString()};exit 1}'
+```
+
+   * Confirm the bind-mount check detects a missing relative mount path (test negatively by pointing at a non-existent path temporarily and confirming a non-zero exit) and passes on the real files.
+
+3. **Real CI verification on the PR targeting `develop`:**
+   * Confirm `Backend checks` runs both the `Python 3.12` job (using `uv run --locked pytest -ra`) and the parallel `graph-integration` job. Inspect the `graph-integration` log to verify the Neo4j Catalog citation and `commit_sha_mismatch` checks actually ran and passed (not `0 passed` or skipped), and link the run in the PR description.
+   * Confirm `graph-integration` fails red when the required check cannot run or fails (verify via a temporary negative commit on the PR branch—for example breaking the expected assertion or forcing a skip—observe the failed Actions run, then revert).
+   * Confirm `Compose and tester checks` runs and passes on the PR (including `shellcheck -S warning` and `pwsh` parsing on `ubuntu-latest`).
+   * Confirm `git diff origin/develop -- .github/workflows/container-images.yml .github/workflows/sbom.yml` produces no output.
+
+4. **Overlay-only PR trigger verification (after merging into `develop`):**
+   * Because GitHub evaluates `on.pull_request.paths` against the diff to `develop`, open a small throwaway draft PR targeting `develop` whose only diff is a comment line in a tester overlay (such as `docker-compose.tester.linux.yml`).
+   * Confirm that `Compose and tester checks` triggers and passes while `Container images` and `SBOM and legal notices` do not trigger.
+   * Link that GitHub Actions run on this issue and close the draft PR without merging.
+
+#### Risk
+
+Low – touches only CI workflow definitions (`.github/workflows/backend-tests.yml` and a new `.github/workflows/compose-checks.yml`), leaving runtime code, Compose files, image publishing, and SBOM workflows untouched.
+
+#### Review focus
+
+* Check that `backend-tests.yml` invokes #163's documented integration command verbatim without `continue-on-error` or duplicated Neo4j setup logic, and verify in the linked Actions log that the Neo4j Catalog test actually executed and passed (not skipped).
+* Check that `compose-checks.yml` covers every root `docker-compose*.yml` file on `develop` (coordinated with #148), validates repo-relative bind mounts, runs `bash -n`, `shellcheck -S warning`, and `pwsh` AST parsing, and keeps `permissions: contents: read`.
+* Confirm `.github/workflows/container-images.yml` and `.github/workflows/sbom.yml` have zero diff, and verify the linked overlay-only draft PR run shows `Compose and tester checks` triggering without triggering image builds.
+
+## Current state
+
+Status: not started
+Next step: read the ticket above, confirm the behaviour to preserve and write the plan below.
+Blockers: none
+
+## Plan
+
+<!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
+- [ ] 1. Reproduce the behaviour to preserve through one real caller (add a characterization test if coverage is missing)
+- [ ] 2. …
+
+## Decisions
+
+<!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
+
+## Validation log
+
+<!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
+
+## Noticed, out of scope
+
+<!-- Problems found along the way. Turn them into issues; do not fix them in this branch. -->
