@@ -2,7 +2,7 @@
 
 Single reference for running automated tests, static checks, and Neo4j integration verification across the repository.
 
-> **Launcher verification**: Tests and checks for the developer and tester launchers (`run-tester.sh`, `run-tester.ps1`, `backend/run.sh`, `backend/run.ps1`, `frontend/start.sh`) are owned by #160. `scripts/manual_acceptance_test.sh` is the manual acceptance smoke script for #31.
+> **Launcher verification**: Tests and checks for application startup and the root launchers (see [`SETUP.md`](../../SETUP.md) for the root launchers and local development commands) are owned by #160. `scripts/manual_acceptance_test.sh` is the manual acceptance smoke script for #31.
 
 ## Test suites and checks
 
@@ -54,7 +54,7 @@ This zero-flag runner:
    - Exercises `POST /api/chat` with `MockLlmProvider`, verifying pinned citations at `ProductResource.java:28` (`L28-L100`) and `CategoryResource.java:17` (`L17-L49`) and matching excerpts passed to the model provider.
    - Exercises a temporary modified `sources.jsonl` copy and verifies `commit_sha_mismatch` is streamed before the model is called.
 4. Parses the JUnit XML report and exits non-zero if Docker or Neo4j is unavailable, 0 tests ran, any required Neo4j test was skipped or deselected, or any assertion failed.
-5. Removes only the disposable Neo4j container it created and its anonymous volumes (`docker rm -f -v`), including on failure or `SIGTERM`.
+5. Removes only the disposable Neo4j container it created and its anonymous volumes (`docker rm -f -v`), including on failure or `SIGTERM`, and exits non-zero if container removal fails.
 
 ### 2. Fresh ingestion against a local reference checkout (opt-in)
 

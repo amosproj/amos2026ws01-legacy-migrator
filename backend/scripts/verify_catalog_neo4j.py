@@ -182,8 +182,12 @@ def wait_for_neo4j(
             sleep(poll_interval)
 
 
-def remove_container(container_id: str, *, run_cmd: CommandRunner = subprocess.run) -> None:
-    """Remove only the disposable container and its anonymous volumes."""
+def remove_container(container_id: str, *, run_cmd: CommandRunner = subprocess.run) -> bool:
+    """Remove only the disposable container and its anonymous volumes.
+
+    Returns ``True`` when removal succeeds, or logs an error to stderr and
+    returns ``False`` without raising so cleanup never masks an active failure.
+    """
     try:
         result = run_cmd(
             ["docker", "rm", "-f", "-v", container_id],
@@ -193,16 +197,18 @@ def remove_container(container_id: str, *, run_cmd: CommandRunner = subprocess.r
         )
     except OSError as exc:
         print(
-            f"Warning: failed to remove disposable Neo4j container {container_id}: {exc}",
+            f"Error: failed to remove disposable Neo4j container {container_id}: {exc}",
             file=sys.stderr,
         )
-        return
+        return False
     if result.returncode != 0:
-        detail = result.stderr.strip() or f"exit code {result.returncode}"
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit code {result.returncode}"
         print(
-            f"Warning: failed to remove disposable Neo4j container {container_id}: {detail}",
+            f"Error: failed to remove disposable Neo4j container {container_id}: {detail}",
             file=sys.stderr,
         )
+        return False
+    return True
 
 
 def build_pytest_env(base_env: Mapping[str, str], bolt_uri: str) -> dict[str, str]:
@@ -285,6 +291,9 @@ def run_verification(
 
         previous_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
 
+    exit_code = 1
+    verified_count: int | None = None
+    cleanup_ok = False
     try:
         try:
             bolt_uri = resolve_bolt_uri(container_id, run_cmd=run_cmd)
@@ -302,34 +311,39 @@ def run_verification(
             print(f"Error: {exc}", file=sys.stderr)
             if logs:
                 print(f"Neo4j container logs:\n{logs}", file=sys.stderr)
-            return 1
-
-        env = build_pytest_env(os.environ if base_env is None else base_env, bolt_uri)
-        with tempfile.TemporaryDirectory(prefix="catalog-neo4j-verify-") as temp_dir:
-            junit_path = Path(temp_dir) / "junit.xml"
-            pytest_cmd: list[str] = [
-                sys.executable,
-                "-m",
-                "pytest",
-                str(TEST_TARGET),
-                "-ra",
-                f"--junitxml={junit_path}",
-            ]
-            kwargs: dict[str, Any] = {"cwd": BACKEND_DIR, "env": env, "check": False}
-            result = run_cmd(pytest_cmd, **kwargs)
-            test_count, report_error = check_junit_report(junit_path)
-            if result.returncode != 0 or report_error is not None:
-                detail = report_error or f"pytest exited with code {result.returncode}"
-                print(f"Error: {detail}", file=sys.stderr)
-                return 1
-        print(f"Verified {test_count} Catalog Neo4j integration tests with 0 skips.")
-        return 0
+        else:
+            env = build_pytest_env(os.environ if base_env is None else base_env, bolt_uri)
+            with tempfile.TemporaryDirectory(prefix="catalog-neo4j-verify-") as temp_dir:
+                junit_path = Path(temp_dir) / "junit.xml"
+                pytest_cmd: list[str] = [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    str(TEST_TARGET),
+                    "-ra",
+                    f"--junitxml={junit_path}",
+                ]
+                kwargs: dict[str, Any] = {"cwd": BACKEND_DIR, "env": env, "check": False}
+                result = run_cmd(pytest_cmd, **kwargs)
+                test_count, report_error = check_junit_report(junit_path)
+                if result.returncode != 0 or report_error is not None:
+                    detail = report_error or f"pytest exited with code {result.returncode}"
+                    print(f"Error: {detail}", file=sys.stderr)
+                else:
+                    verified_count = test_count
+                    exit_code = 0
     finally:
         try:
-            remove_container(container_id, run_cmd=run_cmd)
+            cleanup_ok = remove_container(container_id, run_cmd=run_cmd)
         finally:
             if install_sigterm:
                 signal.signal(signal.SIGTERM, previous_sigterm)
+
+    if not cleanup_ok:
+        return 1
+    if exit_code == 0 and verified_count is not None:
+        print(f"Verified {verified_count} Catalog Neo4j integration tests with 0 skips.")
+    return exit_code
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -315,6 +315,55 @@ def test_happy_path_strips_host_overrides_passes_bolt_uri_and_cleans_up(
     assert "3" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("rm_failure", "expected_detail"),
+    [
+        (
+            _completed(
+                ["docker", "rm"], returncode=1, stderr="Cannot connect to the Docker daemon"
+            ),
+            "Cannot connect to the Docker daemon",
+        ),
+        (OSError("docker unavailable"), "docker unavailable"),
+    ],
+)
+def test_cleanup_failure_returns_nonzero_even_when_catalog_checks_pass(
+    rm_failure: subprocess.CompletedProcess[str] | OSError,
+    expected_detail: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rm_cmds: list[list[str]] = []
+
+    def run_cmd(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["docker", "run"]:
+            return _completed(cmd, stdout="cid-cleanup-fail\n")
+        if cmd[:2] == ["docker", "port"]:
+            return _completed(cmd, stdout="127.0.0.1:54323\n")
+        if cmd[:2] == ["docker", "rm"]:
+            rm_cmds.append(cmd)
+            if isinstance(rm_failure, OSError):
+                raise rm_failure
+            return rm_failure
+        junit_arg = next(part for part in cmd if part.startswith("--junitxml="))
+        Path(junit_arg.split("=", 1)[1]).write_text(
+            _junit_xml(tests=3),
+            encoding="utf-8",
+        )
+        return _completed(cmd, returncode=0)
+
+    exit_code = run_verification(
+        run_cmd=run_cmd,
+        check_connectivity=lambda _uri: None,
+    )
+
+    assert exit_code == 1
+    assert rm_cmds == [["docker", "rm", "-f", "-v", "cid-cleanup-fail"]]
+    captured = capsys.readouterr()
+    assert "cid-cleanup-fail" in captured.err
+    assert expected_detail in captured.err
+    assert "Verified" not in captured.out
+
+
 @pytest.mark.skipif(not hasattr(signal, "SIGTERM"), reason="SIGTERM unavailable on platform")
 def test_sigterm_cleans_up_container_and_restores_handler() -> None:
     rm_cmds: list[list[str]] = []
@@ -367,19 +416,33 @@ def test_build_pytest_env_sets_bolt_uri_and_strips_overrides() -> None:
     assert env == {"PATH": "/bin", "NEO4J_QUERY_TEST_URI": "bolt://127.0.0.1:17687"}
 
 
-def test_remove_container_warns_without_raising_on_failure(
+def test_remove_container_reports_outcome_without_raising(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    remove_container(
-        "cid-warn",
-        run_cmd=lambda cmd, **_kwargs: _completed(cmd, returncode=1, stderr="no such container"),
+    assert (
+        remove_container(
+            "cid-ok",
+            run_cmd=lambda cmd, **_kwargs: _completed(cmd),
+        )
+        is True
+    )
+    assert capsys.readouterr().err == ""
+
+    assert (
+        remove_container(
+            "cid-warn",
+            run_cmd=lambda cmd, **_kwargs: _completed(
+                cmd, returncode=1, stderr="no such container"
+            ),
+        )
+        is False
     )
     assert "no such container" in capsys.readouterr().err
 
     def raise_os_error(_cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise OSError("docker missing")
 
-    remove_container("cid-oserr", run_cmd=raise_os_error)
+    assert remove_container("cid-oserr", run_cmd=raise_os_error) is False
     assert "docker missing" in capsys.readouterr().err
 
 
