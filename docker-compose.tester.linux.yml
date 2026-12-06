@@ -6,7 +6,15 @@ services:
   backend:
     network_mode: host
     ports: !reset []
-    command: [uvicorn, app.main:app, --host, 127.0.0.1, --port, "8000"]
+    command: [uvicorn, app.main:app, --host, 127.0.0.1, --port, "${TESTER_BACKEND_PORT:-8000}"]
     environment:
+      PORT: "${TESTER_BACKEND_PORT:-8000}"
       NEO4J_URI: bolt://127.0.0.1:${TESTER_NEO4J_PORT:-7687}
-      LLM_BASE_URL: http://127.0.0.1:11434/v1
+      LLM_BASE_URL: http://127.0.0.1:${TESTER_OLLAMA_PORT:-11434}/v1
+  frontend:
+    network_mode: host
+    ports: !reset []
+    environment:
+      SUNSETTRACKER_LISTEN_HOST: 127.0.0.1
+      SUNSETTRACKER_LISTEN_PORT: "${TESTER_FRONTEND_PORT:-3000}"
+      SUNSETTRACKER_API_UPSTREAM: 127.0.0.1:${TESTER_BACKEND_PORT:-8000}

@@ -30,16 +30,9 @@ inside the stream.
 
 ## Setup and start
 
-See the [development setup](../SETUP.md#development-setup) for prerequisites.
+See the [development setup](../SETUP.md#development-setup) for prerequisites and
+the commands to start the API and frontend from source.
 For the demo with prebuilt images, follow the [tester setup](../SETUP.md).
-
-- Linux: `./run.sh` starts Ollama if needed and runs the backend in this terminal.
-  It can open the frontend in a separate terminal.
-- Windows: `.\run.ps1` opens Ollama, the backend, and the frontend in Windows Terminal.
-
-Both developer launchers expect the configured Ollama model to be installed.
-`uv run uvicorn app.main:app` starts just the API and uses the mock provider
-when no LLM is configured.
 
 ## Tests and CI checks
 
@@ -68,7 +61,7 @@ Backend callers pass a reader for the selected snapshot to `app.symbol_query.que
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated origins allowed to call this API (the separately hosted frontend) |
+| `CORS_ORIGINS` | `localhost` and `127.0.0.1` on HTTP ports `3000` and `5173` | Comma-separated origins allowed to call the API directly |
 | `LLM_BASE_URL` | *(unset → mock)* | Base URL of an OpenAI-compatible endpoint, e.g. `http://127.0.0.1:11434/v1` for a local Ollama server |
 | `LLM_NAME` | *(unset → mock)* | Model name to request, e.g. `qwen3.5:2b` |
 | `LLM_API_KEY` | *(empty)* | API key for external providers; may stay empty for local servers |
@@ -77,11 +70,20 @@ Backend callers pass a reader for the selected snapshot to `app.symbol_query.que
 | `SOURCE_LOAD_RESULT` | *(unset)* | Path to the `sources.jsonl` from an ingestion run, loaded at API startup |
 | `GRAPH_RUN_DIR` | *(unset)* | Imported ingestion run containing `snapshot-identity.json` and `sources.jsonl`. Enables chat evidence and takes precedence over `SOURCE_LOAD_RESULT`. |
 
-Example — run against a local Ollama server (thinking disabled for speed):
+For the API started from source, set model variables in the current terminal.
+Use the root `.env` file for the development Compose stack. To test against
+Ollama, start it first and install the model with `ollama pull qwen3.5:2b`.
+From `backend/`:
 
 ```bash
 LLM_BASE_URL=http://127.0.0.1:11434/v1 LLM_NAME=qwen3.5:2b \
-  LLM_EXTRA_BODY='{"think": false}' ./run.sh
+  uv run --locked uvicorn app.main:app --reload
+```
+
+```powershell
+$env:LLM_BASE_URL = 'http://127.0.0.1:11434/v1'
+$env:LLM_NAME = 'qwen3.5:2b'
+uv run --locked uvicorn app.main:app --reload
 ```
 
 ## Structure
@@ -154,35 +156,9 @@ Changing the commit to another valid SHA returns HTTP 404 with the
 
 ## Catalog chat demo with Neo4j
 
-From the repo root, start Neo4j and run the pipeline with the local reference
-source configured. The ingest command prints the run folder.
-
-```bash
-docker compose up -d neo4j
-(cd backend/code-ingestion-pipeline && uv run --project .. ingest --stage step-06)
-```
-
-Set `GRAPH_RUN_DIR` to that run folder and start the app with the tested local
-Ollama model:
-
-```bash
-export GRAPH_RUN_DIR="$(realpath 'backend/code-ingestion-pipeline/.cache/ingestion/<run-id>')"
-LLM_NAME=qwen3.5:2b LLM_EXTRA_BODY='{"reasoning_effort":"none","think":false,"temperature":0}' \
-  ./backend/run.sh
-```
-
-Alternatively, build and start the containers with the same run mounted
-read-only. Configure a model URL reachable from the backend container as
-described in [the container guide](../Documentation/containers.md).
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.graph.yml up --build
-```
-
-Choose `step-06` and ask **Where are the Product and Category endpoints
-implemented in the Catalog service?** Both excerpts go into the model request
-and appear below the answer with links to `ProductResource.java:28` and
-`CategoryResource.java:17` at the imported commit.
+Use the [root tester launcher](../SETUP.md#3-start-from-the-sunsettracker-repo-root)
+to import the graph and ask the Catalog demo question. Both excerpts go into the
+model request and appear below the answer with links to the imported commit.
 
 This lookup covers named Catalog symbols and route questions for the configured
 run. A missing stage, missing hit or mismatched revision produces a visible

@@ -1,10 +1,23 @@
-# SunsetTracker tester setup
+# SunsetTracker setup and testing
+
+## Choose a test path
+
+| What you want to check | Test path | Prerequisites |
+| --- | --- | --- |
+| A frontend, API, or ingestion change | [Component tests](#component-tests) | The tools for that component. |
+| Neo4j import, graph queries, and chat citations | [Graph-backed chat from a recorded export](#graph-backed-chat-from-a-recorded-export) | Docker, the locked backend environment, and a matching Catalog export. |
+| The demo, GitHub checkout, full ingestion, or platform startup | [Full tester run](#full-tester-run) | Docker, Ollama, and GitHub SSH access to the private reference repositories. |
+
+The full tester run performs ingestion on every start. Component tests and the
+recorded-export check can run without access to the private reference repositories.
+
+## Full tester run
 
 Use the prebuilt images to run the demo. Docker checks out the reference code,
 runs Graphify, imports the graph into Neo4j and starts the app. The host runs
-Ollama. Python, `uv`, Node.js, and npm are only needed for development from source.
+Ollama. The tester needs only the host tools below.
 
-## 1. Install the host tools
+### 1. Install the host tools
 
 | Tool | Linux | macOS | Windows |
 | --- | --- | --- | --- |
@@ -21,7 +34,7 @@ The published app images use `linux/amd64`. Docker Desktop uses emulation on
 Apple Silicon. ARM Linux hosts need AMD64 emulation configured separately.
 [Docker multi-platform builds](https://docs.docker.com/build/building/multi-platform/)
 
-## 2. Set up GitHub access
+### 2. Set up GitHub access
 
 Use your existing GitHub SSH key and a GitHub account with read access to
 `legacy-example-stages` and its `step-06` component repositories for Catalog,
@@ -39,11 +52,11 @@ file has a passphrase, enter it at the SSH prompt in the launcher terminal.
 With the commands in step 3, Linux containers clone the repositories,
 check the pinned component commits, run Graphify and import the graph into
 Neo4j. The Git checkout stays in the Docker volume
-`sunsettracker-reference-checkout` after shutdown. The next fresh run reuses
-it and verifies remote access again. The volume contains a local copy of the
-reference code on this Docker host.
+`sunsettracker-reference-checkout` after shutdown. The next run reuses it,
+fetches from GitHub again and regenerates the graph and source export. The
+volume contains a local copy of the reference code on this Docker host.
 
-## 3. Start from the SunsetTracker repo root
+### 3. Start from the SunsetTracker repo root
 
 If GitHub Container Registry requires authentication, sign in with
 `docker login ghcr.io`.
@@ -67,46 +80,126 @@ If PowerShell's policy blocks the cloned script, run it in a session with the
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\run-tester.ps1
 ```
 
-Open <http://localhost:3000> once the frontend starts.
+Open the URL printed by the launcher once the frontend starts.
 Choose `step-06` and ask **Where are the Product and Category endpoints
 implemented in the Catalog service?** Look for source cards for
 `ProductResource.java:28` and `CategoryResource.java:17`.
 
-The API is on `localhost:8000` and Ollama is on `localhost:11434`. With Docker
-Engine on Linux, the backend uses host networking and Neo4j also listens on
-loopback port `7687`. Set `TESTER_NEO4J_PORT` before launch if that port is used
-by another local database. On Docker Desktop, Neo4j stays on the internal
-Compose network. Stop the launcher with `Ctrl+C` to remove its containers and
-temporary data volumes. The persistent Git checkout stays available for the next run.
+The frontend prefers port `3000` and the API prefers `8000`. The launcher
+tries nearby free ports if either is occupied. Requests from the frontend reach
+the API through the printed frontend address. Ollama is reused when its API is
+reachable on `11434`. If another service occupies that port, the launcher starts
+Ollama on a free port. With native Docker Engine on Linux, Neo4j prefers the
+loopback port `7687` or the port set by `TESTER_NEO4J_PORT`, with the same
+automatic fallback. On Docker Desktop, Neo4j stays on the internal Compose network.
 
-If you already maintain a complete local reference checkout, you can pass its
-path as the argument to Bash or as `-ReferenceSource` in PowerShell. Initialise
-its selected component submodules before using it.
+Stop the launcher with `Ctrl+C` to remove its containers and temporary data
+volumes. The persistent Git checkout and any Ollama instance already running
+when the launcher started stay available for the next run.
 
-## Image tags and troubleshooting
+### Image tags and troubleshooting
 
 The published image tag defaults to `develop`. For a release test, set
 `SUNSETTRACKER_IMAGE_TAG` to the tag or `sha-…` published for that release.
-Use a matching backend and frontend pair that includes the Graph integration
-and this tester setup. For a local build, set both `SUNSETTRACKER_BACKEND_IMAGE`
-and `SUNSETTRACKER_FRONTEND_IMAGE` to the already built image names before
-running the launcher. [Container builds and publishing](Documentation/containers.md)
+Use a matching backend and frontend pair that includes the graph integration
+and the frontend API proxy. For a PR checkout, build both images locally from
+the repository root with `docker compose build backend frontend`, then select
+them in the same terminal before starting the launcher.
+
+Linux and macOS
+
+```bash
+SUNSETTRACKER_BACKEND_IMAGE=ghcr.io/amosproj/amos2026ws01-legacy-migrator-backend:latest \
+SUNSETTRACKER_FRONTEND_IMAGE=ghcr.io/amosproj/amos2026ws01-legacy-migrator-frontend:latest \
+./run-tester.sh
+```
+
+Windows
+
+```powershell
+$env:SUNSETTRACKER_BACKEND_IMAGE = 'ghcr.io/amosproj/amos2026ws01-legacy-migrator-backend:latest'
+$env:SUNSETTRACKER_FRONTEND_IMAGE = 'ghcr.io/amosproj/amos2026ws01-legacy-migrator-frontend:latest'
+.\run-tester.ps1
+```
+
+[Container builds and publishing](Documentation/containers.md)
 
 | Symptom | What to check |
 | --- | --- |
 | Reference ingestion reports a GitHub access error | Run `ssh -T git@github.com` to identify the account. Check its read access to the named repository, then select its key if needed. |
 | Image pull is denied | Sign in to GHCR with access to the team's packages and check the selected tag. |
 | Import reports that the Python API or Git is missing | Use a prebuilt backend image that includes the graph pipeline and the tester setup. |
-| A port is already in use | Stop the earlier app on port 3000 or 8000. On Linux, you can select a different Neo4j port using `TESTER_NEO4J_PORT`. |
+| The usual frontend URL shows a different application | Use the address printed by the launcher. A port conflict can change the address. |
+| The frontend image needs the runtime API proxy | Build both images from this checkout or select a published pair that includes the proxy. |
 
 ## Development setup
 
-To run the app from source, install [uv](https://docs.astral.sh/uv/getting-started/installation/),
-Python 3.12 via `uv python install 3.12`, and [Node.js 22](https://nodejs.org/).
-Use `ollama pull qwen3.5:2b` once before using the developer launchers.
-The developer launchers are `./backend/run.sh` on Linux and
-`.\backend\run.ps1` on Windows. The Windows developer launcher uses
-[Windows Terminal](https://learn.microsoft.com/windows/terminal/install) and
-[PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows).
-See the [backend guide](backend/README.md) for commands and tests and the
-[ingestion guide](backend/code-ingestion-pipeline/README.md) for manual imports.
+For backend work, install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+and Python 3.12 via `uv python install 3.12`. From the repository root, start
+the API with the built-in mock provider.
+
+```sh
+cd backend
+uv sync --locked
+uv run --locked uvicorn app.main:app --reload
+```
+
+For frontend work, install [Node.js 22](https://nodejs.org/) and open another
+terminal at the repository root.
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+See the [backend guide](backend/README.md) for model settings and API tests and
+the [ingestion guide](backend/code-ingestion-pipeline/README.md) for manual imports.
+
+### Component tests
+
+Run the suite for the component you changed. Use the corresponding working directory.
+
+| Component | Working directory | Command |
+| --- | --- | --- |
+| Frontend | `frontend/` | `npm test` after `npm ci` |
+| Backend API | `backend/` | `uv run --locked pytest tests -q` |
+| Ingestion and extraction | `backend/code-ingestion-pipeline/` | `uv run --locked --project .. pytest tests -q` |
+
+The ingestion suite uses temporary local Git repositories for the normal checks.
+Optional tests against a real checkout or Neo4j list their prerequisites in the
+[ingestion test guide](backend/code-ingestion-pipeline/README.md#tests).
+For a manual frontend and API smoke test with the mock model, use
+`docker compose up --build` from the repository root.
+[Container guide](Documentation/containers.md#build-from-source)
+
+## Graph-backed chat from a recorded export
+
+Use this path when changing graph persistence, symbol queries, source lookup, or
+chat citations. An existing Catalog export lets you reuse the result of extraction.
+The snapshot identity, entities, relationships and sources must come from the
+same generated run.
+
+For a checkout that includes the [Catalog integration check from #163](https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/163),
+run this command from `backend/`.
+
+```sh
+uv run --locked python scripts/verify_catalog_neo4j.py
+```
+
+The check imports its recorded fixture into a disposable Neo4j and uses a mock
+model to check both commit-pinned citations and the stale-revision error.
+
+To try your own existing export, start a dedicated test Neo4j and configure
+its [connection settings](backend/code-ingestion-pipeline/README.md#neo4j-connection).
+Run the import from `backend/`, substituting your export folder.
+
+```sh
+uv run --locked persist-handoff --handoff-dir "/path/to/catalog-export"
+```
+
+Set `GRAPH_RUN_DIR` to that folder before starting the API with the same Neo4j
+settings. Open the development frontend, select `step-06`, and ask the Catalog
+question from the [full tester run](#3-start-from-the-sunsettracker-repo-root).
+See the [backend configuration](backend/README.md#configuration) for environment
+settings.
