@@ -86,9 +86,9 @@ Confirm that an alternate backend port remains reachable from the frontend, that
 
 ## Current state
 
-Status: the startup changes are on the ticket branch in `ce35ac4`. The follow-up folds the SSH checkout settings into the tester Compose file and documents the full run, component checks, and recorded-export check in `SETUP.md`.
-Next step: use matching images built from this branch to verify the one-command start with a fresh authenticated GitHub checkout. Repeat on Windows Docker Desktop with 3000/8000 occupied and confirm the printed URL, both Catalog source cards and Ctrl+C cleanup. Check that the second run reuses the checkout.
-Blockers: the default GitHub SSH identity could not authenticate during the local tests, so the Linux run used the real local reference repositories through a temporary test override. Native Windows Docker Desktop still needs verification before marking the PR ready.
+Status: startup consolidation is on the ticket branch in `4392552`. The current Linux launcher passed end to end with GitHub SSH, a reused checkout and locally built images. The earlier fresh Linux checkout is documented in PR #154.
+Next step: confirm that the Catalog chat returns both pinned source links through the Windows fallback URL and that the checkout and unrelated services survive Ctrl+C.
+Blockers: Josefina confirmed Windows startup and the port fallback. The chat on the fallback URL, checkout reuse and shutdown checks are still open.
 
 ## Plan
 
@@ -96,8 +96,9 @@ Blockers: the default GitHub SSH identity could not authenticate during the loca
 - [x] Remove the native backend launchers, their environment example, and the two retired Compose paths.
 - [x] Add port fallback to both root launchers and route browser requests to the selected API. Update the startup guides.
 - [x] Exercise port collisions on Linux Docker Engine and validate the bridge proxy.
-- [ ] Verify a fresh authenticated GitHub checkout and a second run reusing it on the supported host setups.
-- [ ] Verify the normal and occupied-port cases with the built images on Windows Docker Desktop. Check citations and cleanup.
+- [x] Verify Linux GitHub authentication and checkout reuse. PR #154 covers the fresh Linux checkout.
+- [x] Verify Windows Docker Desktop startup on the default frontend port and confirm the frontend and API port fallback.
+- [ ] Confirm both pinned Catalog source links through the fallback URL, checkout reuse and Ctrl+C cleanup on Windows Docker Desktop.
 - [x] Fold the always-loaded remote overlay into the tester stack and describe the three test paths.
 
 ## Decisions
@@ -123,6 +124,8 @@ Blockers: the default GitHub SSH identity could not authenticate during the loca
 * 2026-12-06 — Repo root, compared the normalized JSON from `docker compose config --format json` before and after folding the remote overlay. Both the standard tester config and the native Linux variant produce identical configs with alternate ports. `bash -n` and PowerShell AST parsing also passed.
 * 2026-12-06 — Repo root, reran the Linux port-collision smoke test with the consolidated launcher and the temporary local-reference override. The proxy routed chat to the alternate backend port and the streamed answer contained both pinned Catalog citations.
 * 2026-12-06 — In a temporary clone, test-merged the follow-up with `origin/develop` (`be7369f`), #157 (`2d15c17`), #163 (`bd6e037`) and #167 (`aa478a5`), individually and in one cumulative merge. All were conflict-free. The merged dev and both tester Compose configs passed validation. In that merged checkout, `uv run --locked python scripts/verify_catalog_neo4j.py` from `backend/` passed 3 tests with no skips. `npm test` from `frontend/` passed 79 tests and `npm run typecheck` passed.
+* 2026-12-06 — Repo root at `4392552`, built both images locally and ran `./run-tester.sh` with an unlocked SSH agent. Docker fetched from GitHub using the existing checkout and imported 754 entities and 1,890 relationships. The frontend on 3000 proxied the API on 8000, Neo4j used fallback port 7688, and Ollama on 11434 was reused. The Catalog answer cited `ProductResource.java:28–100` and `CategoryResource.java:17–49` at commit `474422cf156eb9bcce4267578b089a15edcc3733`. Ctrl+C removed the test project and preserved the persistent checkout volume.
+* 2026-12-06 — Josefina tested `run-tester.ps1` on Windows Docker Desktop and confirmed the port fallback. The browser on `http://127.0.0.1:3000` showed the API online, a Catalog answer from `qwen3.5:2b` and two source results. The visible card showed `CategoryResource.java:17–49` at commit `474422cf`, and the answer also named `ProductResource.java:28`. In the collision run, PowerShell reported healthy containers and printed `http://127.0.0.1:3001` for the frontend and `http://127.0.0.1:8001` for the API. [Windows screenshots in PR #176](https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/176#issuecomment-7461194994)
 
 ## Noticed, out of scope
 
