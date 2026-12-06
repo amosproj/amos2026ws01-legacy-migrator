@@ -98,7 +98,7 @@ Blockers: Josefina confirmed Windows startup and the port fallback. The chat on 
 - [x] Exercise port collisions on Linux Docker Engine and validate the bridge proxy.
 - [x] Verify Linux GitHub authentication and checkout reuse. PR #154 covers the fresh Linux checkout.
 - [x] Verify Windows Docker Desktop startup on the default frontend port and confirm the frontend and API port fallback.
-- [ ] Confirm both pinned Catalog source links through the fallback URL, checkout reuse and Ctrl+C cleanup on Windows Docker Desktop.
+- [x] Confirm both pinned Catalog source links through the fallback URL, checkout reuse and Ctrl+C cleanup on Windows Docker Desktop.
 - [x] Fold the always-loaded remote overlay into the tester stack and describe the three test paths.
 
 ## Decisions
