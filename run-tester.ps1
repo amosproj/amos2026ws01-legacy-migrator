@@ -71,8 +71,7 @@ $previous = @{
     TESTER_BACKEND_PORT = $env:TESTER_BACKEND_PORT
     TESTER_OLLAMA_PORT = $env:TESTER_OLLAMA_PORT
 }
-$compose = @("compose", "--project-name", "sunsettracker-tester-$PID",
-    "-f", "docker-compose.tester.yml", "-f", "docker-compose.tester.remote.yml")
+$compose = @("compose", "--project-name", "sunsettracker-tester-$PID", "-f", "docker-compose.tester.yml")
 $ollamaProcess = $null
 $composeStarted = $false
 Push-Location $PSScriptRoot

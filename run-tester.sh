@@ -64,8 +64,7 @@ if ! docker info >/dev/null 2>&1; then
 fi
 docker compose version >/dev/null
 
-compose=(docker compose --project-name "sunsettracker-tester-$$"
-    -f docker-compose.tester.yml -f docker-compose.tester.remote.yml)
+compose=(docker compose --project-name "sunsettracker-tester-$$" -f docker-compose.tester.yml)
 docker_context="$(docker context show)"
 TESTER_FRONTEND_PORT="$(find_port frontend 3000)"
 TESTER_BACKEND_PORT="$(find_port backend 8000)"

@@ -86,7 +86,7 @@ Confirm that an alternate backend port remains reachable from the frontend, that
 
 ## Current state
 
-Status: implementation of the agreed scope is ready for draft PR review. The Linux Docker Engine demo passed with default frontend/API ports and with occupied ports. GitHub issue #160 and its work-package comment match the scope copied above.
+Status: the startup changes are on the ticket branch in `ce35ac4`. The follow-up folds the SSH checkout settings into the tester Compose file and documents the full run, component checks, and recorded-export check in `SETUP.md`.
 Next step: use matching images built from this branch to verify the one-command start with a fresh authenticated GitHub checkout. Repeat on Windows Docker Desktop with 3000/8000 occupied and confirm the printed URL, both Catalog source cards and Ctrl+C cleanup. Check that the second run reuses the checkout.
 Blockers: the default GitHub SSH identity could not authenticate during the local tests, so the Linux run used the real local reference repositories through a temporary test override. Native Windows Docker Desktop still needs verification before marking the PR ready.
 
@@ -98,7 +98,7 @@ Blockers: the default GitHub SSH identity could not authenticate during the loca
 - [x] Exercise port collisions on Linux Docker Engine and validate the bridge proxy.
 - [ ] Verify a fresh authenticated GitHub checkout and a second run reusing it on the supported host setups.
 - [ ] Verify the normal and occupied-port cases with the built images on Windows Docker Desktop. Check citations and cleanup.
-- [ ] Agree which of the remaining Compose files can be merged while keeping local image builds, the standalone Neo4j command, and CI and SBOM callers working.
+- [x] Fold the always-loaded remote overlay into the tester stack and describe the three test paths.
 
 ## Decisions
 
@@ -107,6 +107,7 @@ Blockers: the default GitHub SSH identity could not authenticate during the loca
 * 2026-12-06 — Prefer default ports and try nearby free ports. Keep Ollama that is already answering on its default port. Use same-origin `/api` in the built frontend so a backend port change does not require rebuilding the frontend.
 * 2026-12-06 — Native Linux keeps loopback-only host networking for the backend and frontend to reach Ollama and each other. Docker Desktop uses the internal Compose network between the app containers. Keep the Linux overlay separate until the networking and CI checks are agreed.
 * 2026-12-06 — Keep `backend/uv.lock` for the image build, tests and SBOM. Leave further Compose file merges and a system-wide installer for a separate decision.
+* 2026-12-06 — Fold the remote overlay into `docker-compose.tester.yml`. Keep the native Linux network overlay and the development Compose file. Document the three test paths in `SETUP.md` and use the recorded-export runner owned by #163.
 
 ## Validation log
 
@@ -119,8 +120,11 @@ Blockers: the default GitHub SSH identity could not authenticate during the loca
 * 2026-12-06 — Repo root, `python3 /tmp/sunsettracker-160/reuse.py`. With the same local-ingestion override, the Bash launcher selected frontend port 3000 and API port 8000, used the explicitly configured test Neo4j port 17687, and reused Ollama at 11434. The frontend health response identified `qwen3.5:2b`, and the existing Ollama stayed running after launcher shutdown.
 * 2026-12-06 — Repo root, `docker compose -f docker-compose.tester.yml -f docker-compose.tester.remote.yml -f /tmp/sunsettracker-160/bridge-test.yml up --no-build -d --wait backend frontend` in an isolated project with ports 3010/8010. With a mock model and no imported graph in this check, the new frontend served HTML, returned JSON on `/api/health` and streamed `POST /api/chat` through the same origin. This checks the container network, not Windows Docker Desktop or remote ingestion.
 * 2026-12-06 — Before the sign-off commit, read the issue and work-package comment with `gh api` and compared them against the copy above. Re-ran `git diff --check`, `bash -n run-tester.sh`, and `docker compose config -q` for dev, tester base + remote, and tester base + remote + Linux. All passed.
+* 2026-12-06 — Repo root, compared the normalized JSON from `docker compose config --format json` before and after folding the remote overlay. Both the standard tester config and the native Linux variant produce identical configs with alternate ports. `bash -n` and PowerShell AST parsing also passed.
+* 2026-12-06 — Repo root, reran the Linux port-collision smoke test with the consolidated launcher and the temporary local-reference override. The proxy routed chat to the alternate backend port and the streamed answer contained both pinned Catalog citations.
+* 2026-12-06 — In a temporary clone, test-merged the follow-up with `origin/develop` (`be7369f`), #157 (`2d15c17`), #163 (`bd6e037`) and #167 (`aa478a5`), individually and in one cumulative merge. All were conflict-free. The merged dev and both tester Compose configs passed validation. In that merged checkout, `uv run --locked python scripts/verify_catalog_neo4j.py` from `backend/` passed 3 tests with no skips. `npm test` from `frontend/` passed 79 tests and `npm run typecheck` passed.
 
 ## Noticed, out of scope
 
-* The remote overlay is a candidate for folding into `docker-compose.tester.yml` because both root launchers always load it. Treat this as a proposed follow-up.
-* Folding the tester stack into `docker-compose.yml` would also require a decision about image selection, mock versus real model defaults, port exposure, and the lifetime of Neo4j and the external checkout volume. Keep the existing dev Compose workflows until the team has agreed on the replacement. Validate standalone Neo4j, local builds, #167 path coverage and SBOM callers when changing that file.
+* Folding the tester stack into `docker-compose.yml` would require a decision about image selection, model defaults, port exposure, and the lifetime of Neo4j and the external checkout volume. The existing dev Compose workflows remain available.
+* The #163 testing guide still mentions the removed native backend launchers. The #167 work-package plan still lists the removed Compose overlays in its examples. These are documentation follow-ups for their respective packages. The current configurations to validate are dev Compose, the tester base, and the tester base with the native Linux overlay.
