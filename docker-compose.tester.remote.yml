@@ -8,10 +8,10 @@ services:
         if [ -f /run/reference-ssh-key ]; then
           exec ssh-agent /bin/sh -ec '
             ssh-add -q - < /run/reference-ssh-key
-            exec python /tester/tester_ingest.py --remote
+            exec python /tester/tester_ingest.py
           '
         fi
-        exec python /tester/tester_ingest.py --remote
+        exec python /tester/tester_ingest.py
     environment:
       GIT_SSH_COMMAND: >-
         ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes

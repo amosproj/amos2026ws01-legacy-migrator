@@ -25,31 +25,20 @@ Rules for agents:
 ### Issue description
 
 #### User story
-1. As a SunsetTracker developer,
-2. I want / need `backend/run.sh`, `backend/run.ps1`, and the development Compose configuration to share one documented configuration contract and honour the same model settings for both default local Ollama and explicitly configured endpoints,
-3. So that starting the application from source or development Compose behaves predictably across Linux, macOS, and Windows without hard-coded URLs, silently dropped environment variables, or misleading `.env` files.
+1. As a SunsetTracker developer or tester,
+2. I want / need one documented way to start the application from the repository root, even when a default local port is occupied,
+3. So that I can run the demo or test a locally built image without choosing between different startup stacks or having to stop unrelated services.
 
 #### Acceptance criteria
-* A shared flat defaults file `backend/launcher-defaults.conf` defines the common developer launcher defaults (`OLLAMA_PORT=11434`, `LLM_NAME=qwen3.5:2b`, `HOST=127.0.0.1`, `PORT=8000`) as plain `KEY=VALUE` lines (avoiding `.env*`, which `backend/.gitignore` ignores). Both `backend/run.sh` and `backend/run.ps1` read these defaults, with caller shell environment variables always taking precedence.
-* `backend/run.sh` and `backend/run.ps1` honour the same documented model settings (`LLM_BASE_URL`, `LLM_NAME`, `LLM_API_KEY`, `LLM_EXTRA_BODY`, `LLM_TIMEOUT_SECONDS`) and local-vs-explicit endpoint rules:
-  * `backend/run.ps1` passes the resolved `$llmBaseUrl` to the backend instead of hard-coding `http://127.0.0.1:$ollamaPort/v1`.
-  * Local Ollama management (probing `http://127.0.0.1:${OLLAMA_PORT}/api/version`, reusing an already-running instance or starting `ollama serve` with `OLLAMA_HOST=127.0.0.1:${OLLAMA_PORT}`, failing with a non-zero exit code if startup times out, and verifying `LLM_NAME` is pulled against that `OLLAMA_HOST`) runs only when `LLM_BASE_URL` is unset or matches the local Ollama URL (`http://127.0.0.1:${OLLAMA_PORT}/v1` or `http://localhost:${OLLAMA_PORT}/v1`, ignoring any trailing slash).
-  * When `LLM_BASE_URL` points to any other explicit endpoint (a remote provider or a custom local host/port), both launchers skip requiring or starting Ollama and skip the local model check, passing `LLM_BASE_URL` verbatim to the backend.
-  * `LLM_EXTRA_BODY` stays unset by default in both launchers (forwarded verbatim only when set by the caller) so external OpenAI-compatible providers do not receive Ollama-specific fields and local reasoning output remains available unless disabled.
-* Environment forwarding, prerequisite checks, and cleanup behave consistently across both source launchers:
-  * `backend/run.ps1` explicitly forwards `LLM_BASE_URL`, `LLM_NAME`, and—when set in the caller session—`LLM_API_KEY`, `LLM_EXTRA_BODY`, `LLM_TIMEOUT_SECONDS`, `GRAPH_RUN_DIR`, `SOURCE_LOAD_RESULT`, `NEO4J_URI`, and `CORS_ORIGINS` into the Windows Terminal `Backend` tab using safe PowerShell escaping/encoding so JSON values in `LLM_EXTRA_BODY`, paths with spaces, or special characters do not break quoting, and `LLM_API_KEY` is never printed to console output.
-  * `backend/run.ps1` checks prerequisites up front (`uv`, `wt`, `pwsh`, and `ollama` only when managing local Ollama) with actionable error messages and non-zero exit codes, omits the `Ollama` tab when Ollama is already running or not needed, omits the `Frontend` tab with a note when `npm` is missing (matching `run.sh`), and avoids failing on `ollama list` before a newly started `Ollama` tab is ready.
-  * Both launchers run `uv sync --locked` instead of `uv sync`, and `backend/run.sh` tracks and terminates its background frontend fallback process on exit (for macOS and Linux environments without a supported terminal emulator).
-* Development Compose and documentation align with the runtime contract:
-  * `docker-compose.yml` passes `LLM_API_KEY` and `LLM_TIMEOUT_SECONDS` to the `backend` service alongside `LLM_BASE_URL`, `LLM_NAME`, and `LLM_EXTRA_BODY`, while keeping `LLM_BASE_URL` and `LLM_NAME` empty by default so `docker compose up` continues starting with the mock provider out of the box.
-  * Root `.env.example` documents all five `LLM_*` variables (adding commented `LLM_TIMEOUT_SECONDS=600`) and clarifies that `.env` configures `docker compose`, while the unused `backend/.env.example` is removed.
-  * `backend/README.md` documents `backend/launcher-defaults.conf`, `OLLAMA_PORT`, `HOST`, `PORT`, the actual `CORS_ORIGINS` default from `backend/app/main.py` (`http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173`), and copyable Bash and PowerShell invocations for both default local Ollama and an explicitly configured endpoint (noting that source launchers read shell environment variables, not `.env`).
-* Automated tests in `backend/tests/test_launchers.py` verify `backend/launcher-defaults.conf`, `backend/run.sh`, `backend/run.ps1` (via `pwsh` when installed, including CI `ubuntu-latest`), and `docker-compose.yml` / `.env.example` parity using stub binaries (`uv`, `ollama`, `curl`, `wt`) in a temporary `PATH` without requiring a running Ollama server, Docker daemon, or new dependencies.
-* All backend CI checks (`ruff check`, `ruff format --check`, `ty check`, query API tests, ingestion pipeline tests, bytecode compilation, and `/api/health` startup check) pass, and manual verification on both `backend/run.sh` and `backend/run.ps1` confirms the backend receives both the default Ollama configuration and an explicitly configured endpoint.
+* The root Bash and PowerShell tester launchers start the application with one command after the prerequisites in `SETUP.md` are met. They fetch the pinned reference repositories inside Docker, reuse the persistent checkout, import the graph and start the application. The same launchers can use a matching pair of locally built images.
+* Startup prefers the default local ports. If they are occupied, the launchers choose available ports for the frontend and backend, for Neo4j on native Linux, and for Ollama if the default port is occupied by a different service. Reuse an existing Ollama instance when its API is reachable. Print the actual frontend URL. Chat requests still reach the selected backend when its host port changes.
+* Remove the obsolete native backend launchers and their environment example. Remove `docker-compose.graph.yml`, `docker-compose.tester.reference.yml`, and the corresponding startup paths. Keep the documented local image build and standalone Neo4j workflows available while the remaining Compose files are evaluated.
+* `SETUP.md` documents prerequisites, the root commands, automatic port selection, and how to use locally built images. Developers can still start or test an individual component directly.
+* Verify startup with default ports and with deliberately occupied ports. Confirm that the Catalog chat returns both commit-pinned sources and that stopping the launcher leaves unrelated services and the persistent checkout intact. Record the platforms checked.
 
 #### Definition of done (DoD)
-* Linked as a direct sub-issue of #153 with one completed `## Refactoring work package` comment covering scope, behaviour to preserve, dependencies, and repeatable validation.
-* Reviewed PR merged into `develop` recording the validation commands, inputs, and observed results (including default Ollama and explicit-endpoint checks on both `backend/run.sh` and `backend/run.ps1`, plus `docker compose config`), with any `.work/` tracking file removed before merge.
+* Linked as a direct sub-issue of #153 with a completed `## Refactoring work package` comment.
+* A reviewed PR is merged into `develop`. It records the startup and collision checks, the actual endpoints and the observed Catalog source cards on Docker Engine under Linux and Docker Desktop under Windows. Remove any `.work/` tracking file before the PR is marked ready for review.
 
 #### DoD general criteria
 * Feature has been fully implemented
@@ -63,137 +52,75 @@ Rules for agents:
 
 #### Problem
 
-Developer startup configuration is duplicated and inconsistent across `backend/run.sh`, `backend/run.ps1`, `docker-compose.yml`, `.env.example`, `backend/.env.example`, and `backend/README.md`:
-
-* `backend/run.ps1` computes `$llmBaseUrl` from `$env:LLM_BASE_URL` on line 15 for the local-model check, then ignores it on line 26 and passes a hard-coded ``$env:LLM_BASE_URL='http://127.0.0.1:$ollamaPort/v1'`` to the backend tab. Because `wt` hands off to an existing Windows Terminal host process, caller session variables (`LLM_API_KEY`, `LLM_EXTRA_BODY`, `LLM_TIMEOUT_SECONDS`, `GRAPH_RUN_DIR`, `SOURCE_LOAD_RESULT`, `NEO4J_URI`, `CORS_ORIGINS`) are also not reliably forwarded into the backend tab.
-* Both launchers still touch local Ollama when `LLM_BASE_URL` points to an external endpoint: `backend/run.sh` unconditionally starts (or fails looking for) `ollama serve` on lines 23–34 before checking `$LLM_BASE_URL` on line 37, and `backend/run.ps1` unconditionally opens an `Ollama` tab without checking if Ollama is already running or setting `OLLAMA_HOST` for `OLLAMA_PORT`. `run.ps1` also calls `ollama list` before starting Ollama (which fails if Ollama is not already running as a service).
-* Smaller parity and reliability gaps remain in both scripts: `run.sh` does not pass `OLLAMA_HOST` to `ollama list`, does not fail if `ollama serve` times out after 30s, and does not terminate its background frontend fallback process on exit (affecting macOS and headless Linux); `run.ps1` lacks upfront prerequisite checks and safe escaping for JSON/path values; both scripts run `uv sync` rather than `uv sync --locked`.
-* Nearby development config also drifts: `docker-compose.yml` omits `LLM_API_KEY` and `LLM_TIMEOUT_SECONDS` even though root `.env.example` documents `LLM_API_KEY`; `backend/.env.example` advertises uncommented Gemini settings that nothing in `backend/` ever loads; and `backend/README.md` documents an outdated `CORS_ORIGINS` default (`http://localhost:5173` instead of the `3000`/`5173` list in `backend/app/main.py`).
+The root tester launchers already run the full ingestion and application flow. `backend/run.sh` and `backend/run.ps1` separately manage Ollama, terminal windows and frontend builds. The tester startup currently fails when a local port is occupied. In particular, changing the backend port alone breaks the published frontend's API calls because its build defaults to `http://localhost:8000`.
 
 #### Behaviour to preserve
 
-* **Default source startup (`./run.sh` / `.\run.ps1`):** With no `LLM_*` variables set, both launchers default to local Ollama at `http://127.0.0.1:11434/v1` and model `qwen3.5:2b`, start `uvicorn app.main:app` on `127.0.0.1:8000`, and start the frontend preview (`npm run build && npm run preview` on port `3000`) when `npm` is available.
-* **Existing service reuse and cleanup:** An already-running Ollama instance on `127.0.0.1:${OLLAMA_PORT}` is reused and left running when the launcher exits; only processes spawned by this invocation are cleaned up.
-* **Existing README workflows:** Passing `GRAPH_RUN_DIR` (as in `backend/README.md` and `backend/code-ingestion-pipeline/demo-data/step-06-full/README.md`) or explicit `LLM_BASE_URL=http://127.0.0.1:11434/v1 LLM_NAME=qwen3.5:2b LLM_EXTRA_BODY='{"think": false}'` continues to work on both Bash and PowerShell.
-* **Direct API and development Compose defaults:** Running `uv run uvicorn app.main:app` directly or `docker compose up` with no `.env` continues to start the backend with `MockLlmProvider` (no model server required).
-* **Existing terminal UX:** `backend/run.sh` runs the backend in the current terminal and opens the frontend in a separate Linux terminal window when available (falling back to a cleaned-up background process otherwise); `backend/run.ps1` keeps the Windows Terminal (`wt` + `pwsh`) tabbed workflow documented in `SETUP.md`.
-* **Consumers:** Developers on Linux, macOS, and Windows running `backend/run.sh`, `backend/run.ps1`, `docker compose up`, or `docker compose -f docker-compose.yml -f docker-compose.graph.yml up`, plus `backend/README.md` and `backend/code-ingestion-pipeline/demo-data/step-06-full/README.md`.
+* The root Bash and PowerShell launchers use the pinned `step-06` checkout inside Docker, with the existing GitHub SSH authentication and persistent reference volume. A normal run uses the published image pair, and developers can select matching locally built images.
+* The Catalog chat returns the Product and Category excerpts and their commit-pinned GitHub links. Preserve streaming and cancellation. Reuse a reachable local Ollama and download the configured model if needed.
+* Stop only the services and temporary resources created by the current run. Keep the local build and standalone Neo4j commands available via `docker-compose.yml`.
 
 #### Scope
 
-* **Owns:** `backend/launcher-defaults.conf` (new), `backend/run.sh`, `backend/run.ps1`, `backend/tests/test_launchers.py` (new), `docker-compose.yml`, `.env.example`, `backend/.env.example` (delete), and `backend/README.md` (configuration table, launcher usage, and structure section).
-* **Design boundary:** Keep shared launcher defaults in the single flat `KEY=VALUE` file `backend/launcher-defaults.conf` (`OLLAMA_PORT`, `LLM_NAME`, `HOST`, `PORT`) read directly by native `run.sh` and `run.ps1` (no Python-to-shell IPC bridge and no `.env` file loading in the source launchers). Keep `backend/app/` untouched.
-* **Out of scope:** Fresh ingestion from private Git repositories in Docker, `run-tester.sh`, `run-tester.ps1`, `docker-compose.tester*.yml`, and `SETUP.md` (owned by #148); `Documentation/` consolidation (owned by package 6); relocating launcher scripts or updating root `README.md` layout map (owned by package 7); CI workflow edits (owned by package 5); backend runtime code in `backend/app/` (no overlap with #156); frontend files (owned by #157).
+* Owns the root tester launchers, their Compose wiring, the container frontend's API routing, `SETUP.md` and current developer setup references. Keep the standard ports when available and pass the selected ports through to the affected services and health checks.
+* Remove `backend/run.sh`, `backend/run.ps1`, `backend/.env.example`, `docker-compose.graph.yml` and `docker-compose.tester.reference.yml`. Retire the manual export-backed Compose startup and the local-checkout tester argument. Document direct API and frontend commands for development.
+* Keep `backend/uv.lock` for Docker builds, CI and SBOM tooling. Installing Docker or Ollama system-wide, changing the ingestion contract, and further merging or renaming the remaining Compose files require separate decisions.
 
 #### Depends on
 
-none (direct sub-issue of #153; can be implemented independently of #148 and the other refactoring work packages).
+None. Coordinate the remaining Compose combinations and path checks with #167. PR #154 provides the existing remote checkout path.
 
 #### Validation
 
-1. **Backend CI checks (from `backend/`):**
-
-```bash
-cd backend
-uv sync --locked
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
-uv run pytest tests -v
-uv run --directory code-ingestion-pipeline --project .. pytest tests -v
-uv run python -m compileall -q app shared_contracts code-ingestion-pipeline/src
-uv run python -c "
-from fastapi.testclient import TestClient
-from app.main import app
-with TestClient(app) as client:
-    r = client.get('/api/health')
-    assert r.status_code == 200, r.text
-"
-```
-
-2. **Automated launcher and Compose parity tests (`backend/tests/test_launchers.py`, from `backend/`):**
-   * Confirm `backend/launcher-defaults.conf` loads cleanly and `backend/.env.example` does not exist.
-   * Confirm `run.sh` tests run with stub binaries (`uv`, `ollama`, `curl`, `npm`) in a temporary `PATH` and verify:
-     * default Ollama configuration (`LLM_BASE_URL=http://127.0.0.1:11434/v1`, `LLM_NAME=qwen3.5:2b`, `OLLAMA_HOST` passed to `ollama serve` / model check, `uv sync --locked`),
-     * custom `OLLAMA_PORT` propagates to `LLM_BASE_URL`, `OLLAMA_HOST`, health probe, and model check,
-     * existing healthy Ollama is reused without spawning `ollama serve`, and a non-ready Ollama timeout fails with a non-zero exit code,
-     * explicit remote or custom-port `LLM_BASE_URL` (with `LLM_NAME`, `LLM_API_KEY`, JSON `LLM_EXTRA_BODY`, `LLM_TIMEOUT_SECONDS`, `GRAPH_RUN_DIR`) skips `ollama` entirely (passes even when `ollama` is absent from `PATH`), forwards every setting verbatim to `uvicorn`, and never prints `LLM_API_KEY`,
-     * missing `uv` or unpulled local model exits non-zero with an actionable message.
-   * Confirm `run.ps1` tests execute via `pwsh` when installed (including in GitHub Actions `ubuntu-latest`, with an explicit `pytest.skip` reason only when `pwsh` is absent locally), stubbing `wt`, `uv`, `ollama`, and `npm`, and executing the captured `Backend` tab command in `pwsh` against the stub `uv` to verify:
-     * default Ollama configuration and `OLLAMA_PORT` handling,
-     * explicit `LLM_BASE_URL` is preserved (not overwritten with `127.0.0.1`), skips `ollama` and the `Ollama` tab, and forwards `LLM_API_KEY`, JSON `LLM_EXTRA_BODY`, `LLM_TIMEOUT_SECONDS`, `GRAPH_RUN_DIR` (including spaces), `SOURCE_LOAD_RESULT`, `NEO4J_URI`, and `CORS_ORIGINS` cleanly without quoting errors or printing `LLM_API_KEY`,
-     * already-running Ollama omits the `Ollama` tab and missing `npm` omits the `Frontend` tab,
-     * missing `uv` / `wt` / local `ollama` exits non-zero.
-   * Confirm `docker-compose.yml` exposes `LLM_BASE_URL`, `LLM_NAME`, `LLM_API_KEY`, `LLM_EXTRA_BODY`, and `LLM_TIMEOUT_SECONDS` (all empty by default), and `.env.example` documents all five.
-
-3. **Development Compose validation (from repository root):**
-
-```bash
-docker compose config
-LLM_BASE_URL=https://example.invalid/v1 LLM_NAME=test-model LLM_API_KEY=secret-test LLM_EXTRA_BODY='{"think": false}' LLM_TIMEOUT_SECONDS=120 docker compose config
-```
-
-   * Verify the first command keeps `LLM_BASE_URL` and `LLM_NAME` empty (mock provider default) and the second renders all five `LLM_*` variables under `services.backend.environment`.
-
-4. **Real-caller verification on both launchers (default Ollama + explicit endpoint):**
-   * **Bash (`./backend/run.sh`, on Linux or macOS):**
-     1. Default Ollama (with `qwen3.5:2b` pulled): run `./backend/run.sh`, check `curl -fsS http://127.0.0.1:8000/api/health` returns `"model": "openai-compatible (qwen3.5:2b)"`, submit a chat message in `http://localhost:3000` (or `POST /api/chat`), and verify `Ctrl+C` cleanly stops processes started by the script (including any background frontend fallback).
-     2. Explicit endpoint (no external API key required): start a temporary local OpenAI-compatible echo listener on `127.0.0.1:18080` (e.g. a small `python3` `http.server` logging the request path, `Authorization` header presence, and JSON body), then run:
-
-```bash
-LLM_BASE_URL=http://127.0.0.1:18080/v1 \
-  LLM_NAME=explicit-test-model \
-  LLM_API_KEY=test-token \
-  LLM_EXTRA_BODY='{"think": false}' \
-  ./backend/run.sh
-```
-
-        Confirm Ollama is not started, `GET /api/health` reports `"model": "openai-compatible (explicit-test-model)"`, and a `POST /api/chat` request hits `127.0.0.1:18080/v1/chat/completions` with `Authorization: Bearer test-token`, `"model": "explicit-test-model"`, and `"think": false`.
-   * **PowerShell (`.\backend\run.ps1`, on Windows with Windows Terminal and PowerShell 7):**
-     1. Default Ollama: run `.\backend\run.ps1` from the repo root (or `.\run.ps1` from `backend/`), confirm Ollama is reused if already running (no duplicate `Ollama` tab) or started in an `Ollama` tab otherwise, and `GET http://127.0.0.1:8000/api/health` returns `"model": "openai-compatible (qwen3.5:2b)"`.
-     2. Explicit endpoint: with the same local echo listener on `127.0.0.1:18080` (or a configured external endpoint), run:
-
-```powershell
-$env:LLM_BASE_URL = "http://127.0.0.1:18080/v1"
-$env:LLM_NAME = "explicit-test-model"
-$env:LLM_API_KEY = "test-token"
-$env:LLM_EXTRA_BODY = '{"think": false}'
-.\backend\run.ps1
-```
-
-        Confirm no `Ollama` tab is opened, `LLM_API_KEY` is not printed in launcher output, `GET http://127.0.0.1:8000/api/health` reports `"model": "openai-compatible (explicit-test-model)"`, and `POST /api/chat` reaches `127.0.0.1:18080/v1/chat/completions` with the forwarded `Authorization` header, model name, and `LLM_EXTRA_BODY` JSON.
+* From the repository root, validate the default tester Compose config and the native Linux overlay with `docker compose -f docker-compose.tester.yml -f docker-compose.tester.remote.yml config -q` and the same command with `-f docker-compose.tester.linux.yml` before `config -q`. Run `bash -n run-tester.sh` and parse `run-tester.ps1` with PowerShell.
+* Build matching images with `docker compose build backend frontend` and start the root launchers with those images. Test default ports and a second run with the default ports occupied. On native Linux include a conflicting Neo4j port. For Ollama cover reuse of an existing instance and startup on a different port when an unrelated service owns the default.
+* Open the printed URL, select `step-06` and ask where the Product and Category endpoints are implemented in the Catalog service. Check both pinned source links and stream output through the frontend. Stop with Ctrl+C and confirm the pre-existing services and reference volume still exist. Review on Windows Docker Desktop as well as native Linux Docker Engine.
 
 #### Risk
 
-Medium – touches cross-platform developer startup scripts (`run.sh`, `run.ps1`) and `docker-compose.yml`, where shell quoting and Windows Terminal environment forwarding are easy to break without automated and native-OS verification.
+Medium. The changes affect the startup sequence and browser-to-backend streaming on two Docker networking setups.
 
 #### Review focus
 
-* Check that `backend/run.ps1` never hard-codes `LLM_BASE_URL`, safely escapes/encodes all forwarded env vars into the `wt` `Backend` tab (especially JSON in `LLM_EXTRA_BODY` and paths with spaces in `GRAPH_RUN_DIR`), and never prints `LLM_API_KEY`.
-* Check that neither `run.sh` nor `run.ps1` requires or starts Ollama when `LLM_BASE_URL` points to an explicit non-managed endpoint, while still managing local Ollama when `LLM_BASE_URL` is unset or explicitly targets `127.0.0.1:${OLLAMA_PORT}/v1` / `localhost:${OLLAMA_PORT}/v1`.
-* Verify `run.ps1` does not fail prematurely on `ollama list` when Ollama is not yet running before `wt` starts the `Ollama` tab.
-* Verify `backend/tests/test_launchers.py` actually executes both the Bash and PowerShell (`pwsh`) tests in GitHub Actions `backend-tests.yml` (not skipped in CI), and that the PR records observed results from real runs of both `run.sh` and `run.ps1`.
+Confirm that an alternate backend port remains reachable from the frontend, that no credentials are printed, and that cleanup is restricted to the launcher's own project and Ollama process.
 
 ## Current state
 
-Status: not started
-Next step: read the ticket above, confirm the behaviour to preserve and write the plan below.
-Blockers: none
+Status: implementation of the agreed scope is ready for draft PR review. The Linux Docker Engine demo passed with default frontend/API ports and with occupied ports. GitHub issue #160 and its work-package comment match the scope copied above.
+Next step: use matching images built from this branch to verify the one-command start with a fresh authenticated GitHub checkout. Repeat on Windows Docker Desktop with 3000/8000 occupied and confirm the printed URL, both Catalog source cards and Ctrl+C cleanup. Check that the second run reuses the checkout.
+Blockers: the default GitHub SSH identity could not authenticate during the local tests, so the Linux run used the real local reference repositories through a temporary test override. Native Windows Docker Desktop still needs verification before marking the PR ready.
 
 ## Plan
 
-<!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
-- [ ] 1. Reproduce the behaviour to preserve through one real caller (add a characterization test if coverage is missing)
-- [ ] 2. …
+- [x] Update the GitHub scope and refresh its copy in this file.
+- [x] Remove the native backend launchers, their environment example, and the two retired Compose paths.
+- [x] Add port fallback to both root launchers and route browser requests to the selected API. Update the startup guides.
+- [x] Exercise port collisions on Linux Docker Engine and validate the bridge proxy.
+- [ ] Verify a fresh authenticated GitHub checkout and a second run reusing it on the supported host setups.
+- [ ] Verify the normal and occupied-port cases with the built images on Windows Docker Desktop. Check citations and cleanup.
+- [ ] Agree which of the remaining Compose files can be merged while keeping local image builds, the standalone Neo4j command, and CI and SBOM callers working.
 
 ## Decisions
 
-<!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
+* 2026-12-06 — Use the root launchers for a full run. Use direct uv and npm commands for individual components. Keep the existing dev Compose build and standalone Neo4j workflow available.
+* 2026-12-06 — Remove the local checkout tester argument and manual pre-export Compose overlay. The standard ingestion entry point now always uses the persistent Docker Git checkout.
+* 2026-12-06 — Prefer default ports and try nearby free ports. Keep Ollama that is already answering on its default port. Use same-origin `/api` in the built frontend so a backend port change does not require rebuilding the frontend.
+* 2026-12-06 — Native Linux keeps loopback-only host networking for the backend and frontend to reach Ollama and each other. Docker Desktop uses the internal Compose network between the app containers. Keep the Linux overlay separate until the networking and CI checks are agreed.
+* 2026-12-06 — Keep `backend/uv.lock` for the image build, tests and SBOM. Leave further Compose file merges and a system-wide installer for a separate decision.
 
 ## Validation log
 
-<!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
+* 2026-12-06 — Repo root, GitHub CLI `gh api --method PATCH` against issue #160 and comment 7288608264, then retrieved both bodies. The updated GitHub Markdown matches the local copy, ignoring trailing blank lines.
+* 2026-12-06 — Repo root, `bash -n run-tester.sh`, `git diff --check` and `docker compose config -q`. Rendered tester base + remote and tester base + remote + Linux, the latter with port overrides. Checked tracked references to the retired paths.
+* 2026-12-06 — Repo root, parsed `run-tester.ps1` with PowerShell in the official Linux PowerShell image. Held port 3000 with a real listener and checked that the function chose 3001, then released it and checked that the preferred port was reused.
+* 2026-12-06 — Repo root, `docker build --platform linux/amd64 -t sunsettracker-160-backend:local backend` and the corresponding `sunsettracker-160-frontend:local` build from `frontend`. Both images built. Hadolint passed on both Dockerfiles.
+* 2026-12-06 — From `backend/`, `uv run --locked ruff check .`, `uv run --locked ruff format --check .` and `uv run --locked ty check` passed. `uv run --locked pytest tests -q` gave 107 passed, 12 skipped. From `backend/code-ingestion-pipeline/`, `uv run --locked --project .. pytest tests -q` gave 145 passed, 16 skipped. These suites used the existing Python 3.13 environment. The Docker smoke checks used the Dockerfile's Python 3.12. From `frontend/`, `npm test` gave 46 passed and `npm run build` succeeded.
+* 2026-12-06 — Repo root, `python3 /tmp/sunsettracker-160/smoke.py`. The temporary harness holds 3000, 8000 and 11434 with local HTTP listeners, and the pre-existing Neo4j held 7687. It invokes the real Bash launcher and supplies an additional Compose file that mounts the local reference checkout as the ingestion input. Fresh Graphify ingestion wrote 754 entities and 1,890 relationships to a disposable database. The selected ports were 3001, 8001, 7688 and 11435. `POST /api/chat` through the printed frontend origin streamed an Ollama answer with `ProductResource.java:28–100` and `CategoryResource.java:17–49` at commit `474422cf156eb9bcce4267578b089a15edcc3733`. Shutdown cleaned up the test project and its Ollama, preserved the existing listeners, and left the checkout volume in place.
+* 2026-12-06 — Repo root, `python3 /tmp/sunsettracker-160/reuse.py`. With the same local-ingestion override, the Bash launcher selected frontend port 3000 and API port 8000, used the explicitly configured test Neo4j port 17687, and reused Ollama at 11434. The frontend health response identified `qwen3.5:2b`, and the existing Ollama stayed running after launcher shutdown.
+* 2026-12-06 — Repo root, `docker compose -f docker-compose.tester.yml -f docker-compose.tester.remote.yml -f /tmp/sunsettracker-160/bridge-test.yml up --no-build -d --wait backend frontend` in an isolated project with ports 3010/8010. With a mock model and no imported graph in this check, the new frontend served HTML, returned JSON on `/api/health` and streamed `POST /api/chat` through the same origin. This checks the container network, not Windows Docker Desktop or remote ingestion.
+* 2026-12-06 — Before the sign-off commit, read the issue and work-package comment with `gh api` and compared them against the copy above. Re-ran `git diff --check`, `bash -n run-tester.sh`, and `docker compose config -q` for dev, tester base + remote, and tester base + remote + Linux. All passed.
 
 ## Noticed, out of scope
 
-<!-- Problems found along the way. Turn them into issues; do not fix them in this branch. -->
+* The remote overlay is a candidate for folding into `docker-compose.tester.yml` because both root launchers always load it. Treat this as a proposed follow-up.
+* Folding the tester stack into `docker-compose.yml` would also require a decision about image selection, mock versus real model defaults, port exposure, and the lifetime of Neo4j and the external checkout volume. Keep the existing dev Compose workflows until the team has agreed on the replacement. Validate standalone Neo4j, local builds, #167 path coverage and SBOM callers when changing that file.

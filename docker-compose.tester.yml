@@ -33,18 +33,18 @@ services:
     image: *backend-image
     platform: linux/amd64
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${TESTER_BACKEND_PORT:-8000}:8000"
     environment:
       NEO4J_URI: bolt://neo4j:7687
       GRAPH_RUN_DIR: /graph-run/current
-      LLM_BASE_URL: http://host.docker.internal:11434/v1
+      LLM_BASE_URL: http://host.docker.internal:${TESTER_OLLAMA_PORT:-11434}/v1
       LLM_NAME: ${LLM_NAME:-qwen3.5:2b}
       LLM_EXTRA_BODY: '{"reasoning_effort":"none","think":false,"temperature":0}'
     depends_on:
       neo4j:
         condition: service_healthy
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+      test: [CMD, python, -c, "import os, urllib.request; port = os.getenv('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/health', timeout=2)"]
       interval: 3s
       timeout: 5s
       retries: 20
@@ -55,7 +55,23 @@ services:
     image: "${SUNSETTRACKER_FRONTEND_IMAGE:-ghcr.io/amosproj/amos2026ws01-legacy-migrator-frontend:${SUNSETTRACKER_IMAGE_TAG:-develop}}"
     platform: linux/amd64
     ports:
-      - "127.0.0.1:3000:80"
+      - "127.0.0.1:${TESTER_FRONTEND_PORT:-3000}:80"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ ! -f /etc/nginx/templates/default.conf.template ]; then
+          echo 'Use a frontend image with the runtime API proxy. See SETUP.md.' >&2
+          exit 1
+        fi
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -qO- http://127.0.0.1:$${SUNSETTRACKER_LISTEN_PORT}/api/health | grep -q '"model"'
+      interval: 3s
+      timeout: 5s
+      retries: 10
     depends_on:
       backend:
         condition: service_healthy

@@ -9,13 +9,14 @@ services:
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     extra_hosts:
-      # Lets the backend reach Ollama running on the host (default port 11434),
-      # mirroring backend/run.sh wiring.
+      # Lets the backend reach Ollama running on the host (default port 11434).
       - "host.docker.internal:host-gateway"
     environment:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_NAME: ${LLM_NAME:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-600}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
     restart: unless-stopped

@@ -34,8 +34,9 @@ tags such as `develop`. A version tag such as `v1.2.3` publishes image tag
 
 ## Frontend and backend addresses
 
-The React app calls the FastAPI backend directly at the origin baked in during
-the frontend build. The default build uses `http://localhost:8000`. For a
-different deployment, pass `--build-arg VITE_BACKEND_URL=https://your-api-host`
-to `docker build` for the frontend and configure `CORS_ORIGINS` on the backend
-to allow that deployment's frontend origin.
+By default the React app sends `/api` requests to its own origin. The frontend
+container proxies these requests to the backend, so the tester can choose free
+ports at launch without rebuilding the image. For a separately hosted API,
+pass `--build-arg VITE_BACKEND_URL=https://your-api-host` to `docker build`
+for the frontend and configure `CORS_ORIGINS` on the backend to allow the
+frontend origin.

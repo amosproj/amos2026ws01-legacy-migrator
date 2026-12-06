@@ -1,25 +1,16 @@
-param(
-    [string]$ReferenceSource
-)
+[CmdletBinding()]
+param()
 
 $ErrorActionPreference = "Stop"
-$useRemoteCheckout = -not $PSBoundParameters.ContainsKey("ReferenceSource")
-if ($useRemoteCheckout) {
-    $sshKey = if ($env:SUNSETTRACKER_SSH_KEY) {
-        $env:SUNSETTRACKER_SSH_KEY
-    } else {
-        Join-Path $HOME ".ssh/id_ed25519"
-    }
-    if (-not (Test-Path -LiteralPath $sshKey -PathType Leaf)) {
-        throw "Set SUNSETTRACKER_SSH_KEY to the path of your GitHub SSH key. See SETUP.md."
-    }
-    $sshKey = (Resolve-Path -LiteralPath $sshKey).Path
+$sshKey = if ($env:SUNSETTRACKER_SSH_KEY) {
+    $env:SUNSETTRACKER_SSH_KEY
 } else {
-    $reference = (Resolve-Path -LiteralPath $ReferenceSource).Path
-    if (-not (Test-Path -LiteralPath (Join-Path $reference ".git"))) {
-        throw "Reference checkout missing: $reference. See SETUP.md."
-    }
+    Join-Path $HOME ".ssh/id_ed25519"
 }
+if (-not (Test-Path -LiteralPath $sshKey -PathType Leaf)) {
+    throw "Set SUNSETTRACKER_SSH_KEY to the path of your GitHub SSH key. See SETUP.md."
+}
+$sshKey = (Resolve-Path -LiteralPath $sshKey).Path
 Get-Command docker, ollama -ErrorAction Stop | Out-Null
 
 function Test-Docker {
@@ -31,10 +22,26 @@ function Test-Docker {
     }
 }
 
-function Test-Ollama {
+function Find-AvailablePort([string]$Service, [int]$Preferred) {
+    for ($port = $Preferred; $port -lt $Preferred + 20; $port++) {
+        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+        try {
+            $listener.ExclusiveAddressUse = $true
+            $listener.Start()
+            return $port
+        } catch [System.Net.Sockets.SocketException] {
+            if ($_.Exception.SocketErrorCode -notin @("AddressAlreadyInUse", "AccessDenied")) { throw }
+        } finally {
+            $listener.Stop()
+        }
+    }
+    throw "No free loopback port for $Service near $Preferred. Free a port and try again."
+}
+
+function Test-Ollama([int]$Port) {
     try {
-        Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/version" -TimeoutSec 2 | Out-Null
-        return $true
+        $version = Invoke-RestMethod -Uri "http://127.0.0.1:${Port}/api/version" -TimeoutSec 2
+        return ($version.version -is [string] -and $version.version.Length -gt 0)
     } catch {
         return $false
     }
@@ -58,54 +65,61 @@ docker compose version | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Docker Compose is required. See SETUP.md." }
 
 $previous = @{
-    REFERENCE_SOURCE = $env:REFERENCE_SOURCE
     OLLAMA_HOST = $env:OLLAMA_HOST
     LLM_NAME = $env:LLM_NAME
+    TESTER_FRONTEND_PORT = $env:TESTER_FRONTEND_PORT
+    TESTER_BACKEND_PORT = $env:TESTER_BACKEND_PORT
+    TESTER_OLLAMA_PORT = $env:TESTER_OLLAMA_PORT
 }
-$compose = @("compose", "--project-name", "sunsettracker-tester-$PID", "-f", "docker-compose.tester.yml")
-if ($useRemoteCheckout) {
-    $compose += @("-f", "docker-compose.tester.remote.yml")
-} else {
-    $compose += @("-f", "docker-compose.tester.reference.yml")
-}
+$compose = @("compose", "--project-name", "sunsettracker-tester-$PID",
+    "-f", "docker-compose.tester.yml", "-f", "docker-compose.tester.remote.yml")
 $ollamaProcess = $null
 $composeStarted = $false
 Push-Location $PSScriptRoot
 try {
-    if (-not $useRemoteCheckout) { $env:REFERENCE_SOURCE = $reference }
-    $env:OLLAMA_HOST = "127.0.0.1:11434"
-    if (-not (Test-Ollama)) {
+    $env:TESTER_FRONTEND_PORT = Find-AvailablePort "frontend" 3000
+    $env:TESTER_BACKEND_PORT = Find-AvailablePort "backend" 8000
+    $reuseOllama = Test-Ollama 11434
+    $ollamaPort = if ($reuseOllama) { 11434 } else { Find-AvailablePort "Ollama" 11434 }
+    $env:TESTER_OLLAMA_PORT = $ollamaPort
+    $env:OLLAMA_HOST = "127.0.0.1:$ollamaPort"
+    if ($reuseOllama) {
+        Write-Host "Reusing Ollama on $env:OLLAMA_HOST."
+    } else {
+        Write-Host "Starting Ollama on $env:OLLAMA_HOST."
         $ollamaProcess = Start-Process -FilePath "ollama" -ArgumentList "serve" -NoNewWindow -PassThru
-        Wait-Ready { Test-Ollama } "Ollama"
+        Wait-Ready { Test-Ollama $ollamaPort } "Ollama on $env:OLLAMA_HOST"
     }
     if (-not $env:LLM_NAME) { $env:LLM_NAME = "qwen3.5:2b" }
     try {
         $modelRequest = @{ model = $env:LLM_NAME } | ConvertTo-Json -Compress
-        Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/show" -Method Post -TimeoutSec 5 `
+        Invoke-RestMethod -Uri "http://127.0.0.1:${ollamaPort}/api/show" -Method Post -TimeoutSec 5 `
             -ContentType "application/json" -Body $modelRequest | Out-Null
     } catch {
         ollama pull $env:LLM_NAME
         if ($LASTEXITCODE -ne 0) { throw "Could not pull $env:LLM_NAME." }
     }
 
-    Write-Host "Importing step-06 from Git. Open http://localhost:3000 when the frontend starts."
+    Write-Host "Importing step-06 from Git."
     $pullOptions = @()
     if (-not $env:SUNSETTRACKER_BACKEND_IMAGE -and -not $env:SUNSETTRACKER_FRONTEND_IMAGE) {
         $pullOptions = @("--pull", "always")
     }
+    docker volume create sunsettracker-reference-checkout | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not create the reference checkout volume." }
     $composeStarted = $true
-    if ($useRemoteCheckout) {
-        docker volume create sunsettracker-reference-checkout | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Could not create the reference checkout volume." }
-        docker @compose up --no-build @pullOptions -d --wait neo4j
-        if ($LASTEXITCODE -ne 0) { throw "Neo4j did not become ready." }
-        docker @compose run --rm --no-deps @pullOptions --volume "${sshKey}:/run/reference-ssh-key:ro" ingestion
-        if ($LASTEXITCODE -ne 0) { throw "Reference ingestion failed. See the Compose logs above." }
-        docker @compose up --no-build @pullOptions backend frontend
-    } else {
-        docker @compose up --no-build @pullOptions
+    docker @compose up --no-build @pullOptions -d --wait neo4j
+    if ($LASTEXITCODE -ne 0) { throw "Neo4j did not become ready." }
+    docker @compose run --rm --no-deps @pullOptions --volume "${sshKey}:/run/reference-ssh-key:ro" ingestion
+    if ($LASTEXITCODE -ne 0) { throw "Reference ingestion failed. See the Compose logs above." }
+    docker @compose up --no-build @pullOptions -d --wait backend frontend
+    if ($LASTEXITCODE -ne 0) {
+        docker @compose logs backend frontend
+        throw "Tester startup failed. See the Compose logs above."
     }
-    if ($LASTEXITCODE -ne 0) { throw "Tester startup failed. See the Compose logs above." }
+    Write-Host "Open http://127.0.0.1:$env:TESTER_FRONTEND_PORT. API: http://127.0.0.1:$env:TESTER_BACKEND_PORT. Press Ctrl+C to stop."
+    docker @compose logs --follow backend frontend
+    if ($LASTEXITCODE -ne 0) { throw "Could not follow tester logs." }
 } finally {
     try {
         if ($composeStarted) { docker @compose down --volumes }
