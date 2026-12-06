@@ -1,0 +1,232 @@
+name: Compose and tester checks
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - "docker-compose*.yml"
+      - "docker-compose*.yaml"
+      - "run-tester.sh"
+      - "run-tester.ps1"
+      - ".env.example"
+      - "backend/code-ingestion-pipeline/tester_ingest.py"
+      - "backend/code-ingestion-pipeline/config/**"
+      - ".github/workflows/compose-checks.yml"
+  pull_request:
+    branches:
+      - develop
+      - main
+    paths:
+      - "docker-compose*.yml"
+      - "docker-compose*.yaml"
+      - "run-tester.sh"
+      - "run-tester.ps1"
+      - ".env.example"
+      - "backend/code-ingestion-pipeline/tester_ingest.py"
+      - "backend/code-ingestion-pipeline/config/**"
+      - ".github/workflows/compose-checks.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  compose-config:
+    name: Compose configuration and bind mounts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate Compose coverage, configurations, and bind mounts
+        run: |
+          python3 - <<'PY'
+          from __future__ import annotations
+
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          cwd_raw = Path.cwd()
+          repo_root = cwd_raw.resolve()
+
+          COMBINATIONS: tuple[tuple[str, tuple[str, ...], dict[str, str], str | None], ...] = (
+              ("dev", ("docker-compose.yml",), {}, None),
+              ("dev+env-example", ("docker-compose.yml",), {}, ".env.example"),
+              ("dev+graph", ("docker-compose.yml", "docker-compose.graph.yml"), {"GRAPH_RUN_DIR": "/tmp"}, None),
+              (
+                  "tester+reference",
+                  ("docker-compose.tester.yml", "docker-compose.tester.reference.yml"),
+                  {"REFERENCE_SOURCE": "/tmp"},
+                  None,
+              ),
+              (
+                  "tester+linux+reference",
+                  (
+                      "docker-compose.tester.yml",
+                      "docker-compose.tester.linux.yml",
+                      "docker-compose.tester.reference.yml",
+                  ),
+                  {"REFERENCE_SOURCE": "/tmp"},
+                  None,
+              ),
+              (
+                  "tester+remote",
+                  ("docker-compose.tester.yml", "docker-compose.tester.remote.yml"),
+                  {},
+                  None,
+              ),
+              (
+                  "tester+linux+remote",
+                  (
+                      "docker-compose.tester.yml",
+                      "docker-compose.tester.linux.yml",
+                      "docker-compose.tester.remote.yml",
+                  ),
+                  {},
+                  None,
+              ),
+          )
+
+          root_compose_files = {
+              p.name
+              for pattern in ("docker-compose*.yml", "docker-compose*.yaml")
+              for p in repo_root.glob(pattern)
+              if p.is_file() or p.is_symlink()
+          }
+          covered_files = {file_name for _, files, _, _ in COMBINATIONS for file_name in files}
+
+          uncovered = sorted(root_compose_files - covered_files)
+          if uncovered:
+              sys.exit(
+                  "Uncovered root Compose file(s) not included in compose-checks.yml: "
+                  + ", ".join(uncovered)
+              )
+
+          missing = sorted(covered_files - root_compose_files)
+          if missing:
+              sys.exit(
+                  "Compose file(s) listed in compose-checks.yml do not exist at repo root: "
+                  + ", ".join(missing)
+              )
+
+          def find_repo_relative(raw_source: str) -> tuple[Path, Path] | None:
+              candidate = repo_root / Path(raw_source)
+              resolved = candidate.resolve(strict=False)
+              if resolved.is_relative_to(repo_root):
+                  return resolved.relative_to(repo_root), resolved
+              for root in (repo_root, cwd_raw):
+                  normalized = Path(os.path.normpath(root / Path(raw_source)))
+                  if normalized.is_relative_to(root):
+                      return normalized.relative_to(root), resolved
+              return None
+
+          verified_repo_mounts: set[str] = set()
+          invalid_mounts: list[str] = []
+
+          for label, files, env_overrides, env_file in COMBINATIONS:
+              cmd = ["docker", "compose"]
+              if env_file is not None:
+                  if not (repo_root / env_file).is_file():
+                      sys.exit(f"[{label}] Required env file not found: {env_file}")
+                  cmd.extend(["--env-file", env_file])
+              for compose_file in files:
+                  cmd.extend(["-f", compose_file])
+
+              env = os.environ | env_overrides
+
+              quiet = subprocess.run(
+                  [*cmd, "config", "-q"],
+                  cwd=repo_root,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              if quiet.returncode != 0:
+                  detail = quiet.stderr.strip() or quiet.stdout.strip() or f"exit code {quiet.returncode}"
+                  sys.exit(f"[{label}] `docker compose config -q` failed: {detail}")
+
+              rendered = subprocess.run(
+                  [*cmd, "config", "--format", "json"],
+                  cwd=repo_root,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              if rendered.returncode != 0:
+                  detail = rendered.stderr.strip() or rendered.stdout.strip() or f"exit code {rendered.returncode}"
+                  sys.exit(f"[{label}] `docker compose config --format json` failed: {detail}")
+
+              config = json.loads(rendered.stdout)
+              services = config.get("services") or {}
+              for service_name, service_cfg in services.items():
+                  for volume in service_cfg.get("volumes") or []:
+                      if not isinstance(volume, dict) or volume.get("type") != "bind":
+                          continue
+                      raw_source = volume.get("source")
+                      if not isinstance(raw_source, str) or not raw_source:
+                          invalid_mounts.append(f"[{label}] service '{service_name}' has bind mount with empty source")
+                          continue
+                      repo_mount = find_repo_relative(raw_source)
+                      if repo_mount is not None:
+                          rel_path, resolved_source = repo_mount
+                          rel = rel_path.as_posix()
+                          if not resolved_source.exists():
+                              invalid_mounts.append(
+                                  f"[{label}] service '{service_name}' missing repo-relative bind mount: {rel}"
+                              )
+                          elif not resolved_source.is_relative_to(repo_root):
+                              invalid_mounts.append(
+                                  f"[{label}] service '{service_name}' repo-relative bind mount escapes repository root: "
+                                  f"{rel} -> {resolved_source}"
+                              )
+                          else:
+                              verified_repo_mounts.add(rel)
+
+              print(f"OK [{label}]: {', '.join(files)}" + (f" (env-file={env_file})" if env_file else ""))
+
+          if invalid_mounts:
+              sys.exit("Invalid or missing repository-relative bind mount(s):\n" + "\n".join(invalid_mounts))
+
+          if not verified_repo_mounts:
+              sys.exit(
+                  "No repository-relative bind mounts were discovered across validated Compose configurations."
+              )
+
+          print("Verified repository-relative bind mounts:")
+          for rel in sorted(verified_repo_mounts):
+              print(f"  - {rel}")
+          PY
+
+  tester-scripts:
+    name: Tester launcher scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate run-tester.sh
+        run: |
+          bash -n run-tester.sh
+          shellcheck -S warning run-tester.sh
+
+      - name: Validate run-tester.ps1
+        run: >-
+          pwsh -NoProfile -Command
+          '$ErrorActionPreference="Stop"; $t=$null; $e=$null;
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "run-tester.ps1").Path,[ref]$t,[ref]$e)|Out-Null;
+          if($e.Count){$e|ForEach-Object{[Console]::Error.WriteLine($_.ToString())};exit 1}'
