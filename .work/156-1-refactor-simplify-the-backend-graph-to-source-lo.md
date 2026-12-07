@@ -149,9 +149,9 @@ Medium – touches the shared chat and source-fragment lookup path (`main.py`, `
 
 ## Current state
 
-Status: ready for Neo4j validation
-Next step: start Docker/Neo4j (`docker compose up -d neo4j`), run the real-caller check with `backend/tests/fixtures/catalog-step-06-handoff`, log the observed output in Validation log, tick Plan step 6, and run `python3 scripts/work_package.py finish`.
-Blockers: Docker daemon is not running locally (port 7687 not listening).
+Status: complete
+Next step: run `python3 scripts/work_package.py finish`, push `156-1-refactor-simplify-the-backend-graph-to-source-lo`, and open a PR into `develop`.
+Blockers: none
 
 ## Plan
 
@@ -161,7 +161,7 @@ Blockers: Docker daemon is not running locally (port 7687 not listening).
 - [x] 3. Remove `_LegacyLoadResult` from `backend/app/source_loader_adapter.py` (and its test in `test_source_fragments.py`), `legacy_step` fallback from `backend/app/main.py`, and `import_module` from `backend/tests/test_symbol_query.py`
 - [x] 4. Replace `test_chat_explains_when_graph_integration_is_unavailable` in `backend/tests/test_graph_fragments.py` with always-run fixture-backed tests covering all lookup stages and error paths
 - [x] 5. Run all backend CI checks (ruff, ty, pytest, ingestion pytest, compileall, `/api/health`) and verify no removed compatibility symbols remain
-- [ ] 6. Run real-caller Neo4j validation with `step-06` handoff (`POST /api/chat` evidence and `commit_sha_mismatch`)
+- [x] 6. Run real-caller Neo4j validation with `step-06` handoff (`POST /api/chat` evidence and `commit_sha_mismatch`)
 
 ## Decisions
 
@@ -179,6 +179,8 @@ Blockers: Docker daemon is not running locally (port 7687 not listening).
 - 2026-12-07 – `backend/` – `uv run python -m compileall -q app shared_contracts code-ingestion-pipeline/src` – passed (exit 0).
 - 2026-12-07 – `backend/` – `uv run python -c "from fastapi.testclient import TestClient; from app.main import app; ... r = client.get('/api/health'); assert r.status_code == 200"` – passed (`{'status': 'ok', 'service': 'sunsettracker-backend', 'version': '0.2.0', 'model': 'mock'}`).
 - 2026-12-07 – `backend/` – `! rg -n "graph_integration_unavailable|_LegacyLoadResult|legacy_step" app tests` – passed (exit 0, no references remain).
+- 2026-12-07 – `backend/` – `NEO4J_QUERY_TEST_URI=bolt://127.0.0.1:7687 uv run --locked pytest tests/integration/test_catalog_handoff_chat.py -v` – 3 passed in 4.75s (live Neo4j container via Colima).
+- 2026-12-07 – `backend/` – `uv run --directory code-ingestion-pipeline --project .. persist-handoff --handoff-dir ../tests/fixtures/catalog-step-06-handoff` + `GRAPH_RUN_DIR=tests/fixtures/catalog-step-06-handoff uv run uvicorn app.main:app` + `POST /api/chat` – persisted 72 entities / 136 relationships (`78984897aa3f7ccac2228072e4b784c503061570f6c68c23c6ebde827cce8b38`); `evidence` returned `CategoryResource.java` L17-L49 (`@Path("/CustomerOrderServicesWeb/jaxrs/Category")`) and `ProductResource.java` L28-L100 (`@Path("/CustomerOrderServicesWeb/jaxrs/Product")`) pinned to `474422cf156eb9bcce4267578b089a15edcc3733` (Mock LLM); stale `sources.jsonl` (`commitSha` = `"0" * 40`) returned `{"type": "error", "code": "commit_sha_mismatch"}`.
 
 ## Noticed, out of scope
 
