@@ -37,17 +37,20 @@ Blockers: none
 
 ## Plan
 
-<!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
-- [ ] 1. Reproduce the behaviour to preserve through one real caller (add a characterization test if coverage is missing)
-- [ ] 2. …
+- [x] 1. Add a repository map section to the root README.md with real, linked paths
+- [x] 2. Check that every linked path exists and the table renders
 
 ## Decisions
 
 <!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
 
+- 2026-12-07 – README map only in this PR. The proposed move backend/code-ingestion-pipeline/tester_ingest.py → scripts/tester/ingest.py is not applied until its owners confirm on #165.
+
 ## Validation log
 
 <!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
+
+- 2026-12-07 – Repository root, `for p in <18 linked paths>; do [ -e "$p" ] && echo OK || echo MISSING; done` – all 18 paths OK. Checked the table in the VS Code Markdown preview: 9 rows render, links open.
 
 ## Noticed, out of scope
 
