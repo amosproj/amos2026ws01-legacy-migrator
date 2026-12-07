@@ -166,7 +166,7 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 - [x] 2. Update `.github/workflows/backend-tests.yml` (`workflow_dispatch`, PR-only `concurrency`, unified `uv run --locked pytest -ra`, consistent `uv run --locked` flags, `timeout-minutes`, and parallel `graph-integration` job) and validate locally
 - [x] 3. Create `.github/workflows/compose-checks.yml` (parallel `compose-config` inline Python validator + `tester-scripts` Bash/ShellCheck/PowerShell AST checks) and verify positive + negative local checks
 - [x] 4. Push stacked branch, open Draft PR targeting `develop`, verify green runs + temporary red `graph-integration` negative test (then reset `--force-with-lease` for clean history)
-- [ ] 5. Rebase onto `develop` after PR #174 merges, verify clean diff + green CI, run `work_package.py finish`, and mark PR ready for review
+- [x] 5. Rebase onto `develop` after PR #174 merges, verify clean diff + green CI, run `work_package.py finish`, and mark PR ready for review
 - [ ] 6. Post-merge: run throwaway overlay-only Draft PR check (`docker-compose.tester.linux.yml`), link Actions run on issue #167, and close without merging
 
 ## Decisions
@@ -196,6 +196,7 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 - 2026-12-07 – GitHub Actions on PR #177 at `d30e7cd` (rebased onto `develop@1edaea0`): `Backend checks` run 47794480148 – passed (`Python 3.12` and `Graph integration`; Graph integration log: `3 passed in 2.70s`, `Verified 3 Catalog Neo4j integration tests with 0 skips.`); `Compose and tester checks` run 47794480092 – passed (`Compose configuration and bind mounts`, plus `Tester launcher scripts` with `run-tester.sh` bash/ShellCheck and `run-tester.ps1` `pwsh` AST steps green on `ubuntu-latest`); `Work files guard` run 47794480178 – failed as expected because `.work/` is still present on a ready-for-review PR (resolved in Task 5).
 - 2026-12-07 – negative CI check: temporary signed-off commit `716717b` adding `@pytest.mark.skip` to `test_chat_streams_commit_sha_mismatch_before_calling_model` – `Backend checks` run 47795913502 (https://github.com/amosproj/amos2026ws01-legacy-migrator/actions/runs/47795913502) failed RED as expected (`Graph integration`: `2 passed, 1 skipped`, `Error: 1 required Catalog Neo4j test(s) were skipped.`, exit code 1; `Python 3.12` stayed green); then `git reset --hard d30e7cd` and `git push --force-with-lease` restored clean branch history (`origin` back at `d30e7cd`).
 - 2026-12-07 – repo root: `git diff origin/develop -- .github/workflows/container-images.yml .github/workflows/sbom.yml .github/workflows/frontend-tests.yml .github/workflows/work-files-guard.yml` – passed (no output).
+- 2026-12-07 – repo root: `git merge-base --is-ancestor 1edaea0 HEAD` (branch rebased onto `develop@1edaea0`, the PR #174 merge) – passed; PR #177 targets `develop` and is ready for review; all non-guard checks green at `d30e7cd` (see Task 4 entries); `python3 scripts/work_package.py finish --force` run to remove `.work/` (`--force` only because Task 6 is post-merge by design).
 
 ## Noticed, out of scope
 
