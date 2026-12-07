@@ -1,17 +1,12 @@
 """Resolve chat evidence from an imported reference snapshot."""
 
 import re
-from collections.abc import Callable, Iterable, Mapping
-from importlib import import_module
-from typing import Protocol, runtime_checkable
+from collections.abc import Callable, Iterable
 
-from shared_contracts.records import (
-    ExternalSymbolObservationFact,
-    SnapshotIdentity,
-    SymbolObservationFact,
-    SymbolQueryResult,
-    UnresolvedSymbolObservationFact,
-)
+from neo4j.exceptions import DriverError, Neo4jError
+
+from migration_assistant import api as migration_api
+from shared_contracts.records import SnapshotIdentity, SymbolQueryResult
 
 from .source_fragments import (
     FragmentFetcher,
@@ -20,41 +15,11 @@ from .source_fragments import (
     SourceFragmentError,
     resolve_fragment,
 )
+from .source_loader_adapter import LoaderFragmentFetcher
+from .symbol_query import SnapshotEntity, query_snapshot_symbols
 
 CATALOG_REPOSITORY = "legacy-example-catalog-service"
 ROUTE_TERMS = {"endpoint", "endpoints", "route", "routes", "endpunkt", "endpunkte", "routen"}
-GRAPH_INSTALL_MESSAGE = (
-    "Graph chat requires the persistence, symbol query and source revision changes."
-)
-type _SnapshotEntity = (
-    SymbolObservationFact | ExternalSymbolObservationFact | UnresolvedSymbolObservationFact
-)
-
-
-class _SnapshotFacts(Protocol):
-    @property
-    def all_entities(self) -> Mapping[str, _SnapshotEntity]: ...
-
-
-@runtime_checkable
-class _SnapshotReader(Protocol):
-    def load_snapshot(self, snapshot_id: str) -> _SnapshotFacts: ...
-
-
-@runtime_checkable
-class _SnapshotQuery(Protocol):
-    def query_snapshot_symbols(
-        self,
-        load_entities: Callable[[str], Iterable[_SnapshotEntity]],
-        snapshot_id: str,
-        step_id: str,
-        component: str,
-    ) -> SymbolQueryResult: ...
-
-
-@runtime_checkable
-class _StageFragmentFetcher(FragmentFetcher, Protocol):
-    def revisions_for_stage(self, stage: str) -> dict[str, str]: ...
 
 
 def fragment_positions(result: SymbolQueryResult) -> list[FragmentPosition]:
@@ -67,26 +32,17 @@ def fragment_positions(result: SymbolQueryResult) -> list[FragmentPosition]:
     ]
 
 
-def resolve_question_fragments(
-    question: str,
+def _default_load_entities(snapshot_id: str) -> Iterable[SnapshotEntity]:
+    return migration_api.load_snapshot(snapshot_id).all_entities.values()
+
+
+def load_catalog_symbols(
     step_id: str,
     snapshot: SnapshotIdentity,
-    fetcher: FragmentFetcher,
-) -> list[SourceFragment]:
-    """Find named Catalog symbols and resolve their pinned source evidence."""
-    if not isinstance(fetcher, _StageFragmentFetcher):
-        raise SourceFragmentError("graph_integration_unavailable", GRAPH_INSTALL_MESSAGE)
-    try:
-        reader = import_module("migration_assistant.api")
-        query = import_module("app.symbol_query")
-        neo4j_errors = import_module("neo4j.exceptions")
-    except ModuleNotFoundError as error:
-        if error.name not in {"migration_assistant.api", "neo4j", "neo4j.exceptions"}:
-            raise
-        raise SourceFragmentError("graph_integration_unavailable", GRAPH_INSTALL_MESSAGE) from error
-    if not isinstance(reader, _SnapshotReader) or not isinstance(query, _SnapshotQuery):
-        raise SourceFragmentError("graph_integration_unavailable", GRAPH_INSTALL_MESSAGE)
-
+    fetcher: LoaderFragmentFetcher,
+    load_entities: Callable[[str], Iterable[SnapshotEntity]] | None = None,
+) -> SymbolQueryResult:
+    """Verify stage revisions against the snapshot and load Catalog symbols."""
     revisions = fetcher.revisions_for_stage(step_id)
     if not revisions:
         raise SourceFragmentError("stage_not_loaded", f"No source export is loaded for {step_id}.")
@@ -95,14 +51,15 @@ def resolve_question_fragments(
             "commit_sha_mismatch",
             "The graph snapshot and the source export have different repository revisions.",
         )
+    entity_loader = load_entities or _default_load_entities
     try:
-        result = query.query_snapshot_symbols(
-            lambda snapshot_id: reader.load_snapshot(snapshot_id).all_entities.values(),
+        result = query_snapshot_symbols(
+            entity_loader,
             snapshot.snapshot_id,
             step_id,
             CATALOG_REPOSITORY,
         )
-    except (neo4j_errors.DriverError, neo4j_errors.Neo4jError, ValueError) as error:
+    except (DriverError, Neo4jError, ValueError) as error:
         raise SourceFragmentError(
             "graph_lookup_failed", "Could not read the Catalog symbols from Neo4j."
         ) from error
@@ -110,7 +67,11 @@ def resolve_question_fragments(
         raise SourceFragmentError(
             "catalog_not_loaded", f"No Catalog symbols are stored for the selected {step_id} run."
         )
+    return result
 
+
+def select_question_symbols(question: str, result: SymbolQueryResult) -> SymbolQueryResult:
+    """Select Catalog symbols matching route or named-symbol terms in the question."""
     terms = set(re.findall(r"\w+", question.casefold()))
     if terms & ROUTE_TERMS:
         hits = [
@@ -134,6 +95,26 @@ def resolve_question_fragments(
         raise SourceFragmentError(
             "no_source_hits", "No Catalog symbols matched. Try naming an endpoint or a symbol."
         )
+    return result.model_copy(update={"symbols": hits, "total_symbols": len(hits)})
 
-    selected = result.model_copy(update={"symbols": hits, "total_symbols": len(hits)})
-    return [resolve_fragment(position, fetcher) for position in fragment_positions(selected)]
+
+def resolve_symbol_fragments(
+    result: SymbolQueryResult,
+    fetcher: FragmentFetcher,
+) -> list[SourceFragment]:
+    """Resolve pinned source fragments for the selected symbols."""
+    return [resolve_fragment(position, fetcher) for position in fragment_positions(result)]
+
+
+def resolve_question_fragments(
+    question: str,
+    step_id: str,
+    snapshot: SnapshotIdentity,
+    fetcher: LoaderFragmentFetcher,
+    *,
+    load_entities: Callable[[str], Iterable[SnapshotEntity]] | None = None,
+) -> list[SourceFragment]:
+    """Find named Catalog symbols and resolve their pinned source evidence."""
+    catalog = load_catalog_symbols(step_id, snapshot, fetcher, load_entities=load_entities)
+    selected = select_question_symbols(question, catalog)
+    return resolve_symbol_fragments(selected, fetcher)

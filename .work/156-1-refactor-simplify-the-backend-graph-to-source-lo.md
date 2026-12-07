@@ -149,24 +149,38 @@ Medium – touches the shared chat and source-fragment lookup path (`main.py`, `
 
 ## Current state
 
-Status: not started
-Next step: read the ticket above, confirm the behaviour to preserve and write the plan below.
-Blockers: none
+Status: ready for Neo4j validation
+Next step: start Docker/Neo4j (`docker compose up -d neo4j`), run the real-caller check with `backend/tests/fixtures/catalog-step-06-handoff`, log the observed output in Validation log, tick Plan step 6, and run `python3 scripts/work_package.py finish`.
+Blockers: Docker daemon is not running locally (port 7687 not listening).
 
 ## Plan
 
 <!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
-- [ ] 1. Reproduce the behaviour to preserve through one real caller (add a characterization test if coverage is missing)
-- [ ] 2. …
+- [x] 1. Verify baseline backend checks pass before edits
+- [x] 2. Refactor `backend/app/graph_fragments.py` into focused snapshot access, symbol selection, and source resolution functions with direct imports
+- [x] 3. Remove `_LegacyLoadResult` from `backend/app/source_loader_adapter.py` (and its test in `test_source_fragments.py`), `legacy_step` fallback from `backend/app/main.py`, and `import_module` from `backend/tests/test_symbol_query.py`
+- [x] 4. Replace `test_chat_explains_when_graph_integration_is_unavailable` in `backend/tests/test_graph_fragments.py` with always-run fixture-backed tests covering all lookup stages and error paths
+- [x] 5. Run all backend CI checks (ruff, ty, pytest, ingestion pytest, compileall, `/api/health`) and verify no removed compatibility symbols remain
+- [ ] 6. Run real-caller Neo4j validation with `step-06` handoff (`POST /api/chat` evidence and `commit_sha_mismatch`)
 
 ## Decisions
 
 <!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
+- 2026-12-07 – Resolve `migration_assistant.api.load_snapshot` at call time via `_default_load_entities` when `load_entities=None` instead of binding `load_entities=load_snapshot` in the function signature – Binding at `def` time breaks `monkeypatch.setattr(ingestion_api, "load_snapshot", ...)` in `tests/test_acceptance_baseline.py` and in tests that patch `migration_assistant.api`.
+- 2026-12-07 – Type `fetcher` as `LoaderFragmentFetcher` on `load_catalog_symbols` and `resolve_question_fragments` (while keeping `FragmentFetcher` on `resolve_symbol_fragments`) – Removing the private `_StageFragmentFetcher` protocol leaves `LoaderFragmentFetcher` as the concrete stage-aware fetcher used by `main.py`, while `resolve_symbol_fragments` only needs `FragmentFetcher`.
 
 ## Validation log
 
 <!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
+- 2026-12-07 – `backend/` – `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest tests/test_graph_fragments.py tests/test_source_fragments.py tests/test_api.py -v` – passed (37 passed, 1 skipped: `test_chat_uses_the_persisted_catalog_fragments` requires `NEO4J_QUERY_TEST_URI` and `REFERENCE_SOURCE`) – baseline before edits.
+- 2026-12-07 – `backend/` – `uv run ruff check . && uv run ruff format --check . && uv run ty check` – passed (`All checks passed!`, `84 files already formatted`, `All checks passed!`).
+- 2026-12-07 – `backend/` – `uv run pytest tests -v` – 135 passed, 14 skipped in 0.91s (skipped checks require Neo4j / `REFERENCE_SOURCE` / live LLM; `test_graph_fragments.py` ran 11 always-run tests against `tests/fixtures/catalog-step-06-handoff` with `MockLlmProvider` and monkeypatched `migration_assistant.api.load_snapshot`, plus 1 skipped Neo4j test).
+- 2026-12-07 – `backend/` – `uv run --directory code-ingestion-pipeline --project .. pytest tests -v` – 145 passed, 16 skipped, 4 warnings in 30.82s.
+- 2026-12-07 – `backend/` – `uv run python -m compileall -q app shared_contracts code-ingestion-pipeline/src` – passed (exit 0).
+- 2026-12-07 – `backend/` – `uv run python -c "from fastapi.testclient import TestClient; from app.main import app; ... r = client.get('/api/health'); assert r.status_code == 200"` – passed (`{'status': 'ok', 'service': 'sunsettracker-backend', 'version': '0.2.0', 'model': 'mock'}`).
+- 2026-12-07 – `backend/` – `! rg -n "graph_integration_unavailable|_LegacyLoadResult|legacy_step" app tests` – passed (exit 0, no references remain).
 
 ## Noticed, out of scope
 
 <!-- Problems found along the way. Turn them into issues; do not fix them in this branch. -->
+- The issue's Neo4j validation snippet references `backend/code-ingestion-pipeline/demo-data/step-06-full`, which was replaced on `develop` by `backend/tests/fixtures/catalog-step-06-handoff`.

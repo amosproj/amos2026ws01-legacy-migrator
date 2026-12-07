@@ -181,24 +181,6 @@ def test_api_rejects_invalid_span(client: TestClient, overrides: dict[str, int |
     assert client.post("/api/source-fragment", json=payload).status_code == 422
 
 
-def test_api_accepts_legacy_loader_export(
-    sources: list[SourceFile], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    export = tmp_path / "load-result.json"
-    export.write_text(
-        json.dumps(
-            {"checkout": {"stage": "step-06"}, "files": [sources[0].model_dump(by_alias=True)]}
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("SOURCE_LOAD_RESULT", str(export))
-    with TestClient(app) as client:
-        response = client.post("/api/source-fragment", json=_position().model_dump(by_alias=True))
-
-    assert response.status_code == 200
-    assert response.json()["fragment"] == "line2\nline3"
-
-
 @pytest.mark.parametrize("export_content", [None, "", "invalid JSON\n"])
 def test_api_reports_unavailable_export(
     export_content: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
