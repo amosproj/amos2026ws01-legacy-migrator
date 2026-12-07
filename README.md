@@ -22,6 +22,22 @@ loads the graph into Neo4j, and prints the address for the chat.
 
 Ingestion pipeline (including the reference loader): see the [setup guide](backend/code-ingestion-pipeline/README.md).
 
+## Repository map
+
+| Path | What lives there |
+|---|---|
+| [`frontend/`](frontend/) | React/TypeScript chat and comparison UI ([README](frontend/README.md)) |
+| [`backend/app/`](backend/app/) | FastAPI backend: chat, source fragments, stage comparison ([README](backend/README.md)) |
+| [`backend/code-ingestion-pipeline/`](backend/code-ingestion-pipeline/) | Ingestion package `migration_assistant` with the `ingest` and `persist-handoff` commands ([README](backend/code-ingestion-pipeline/README.md)) |
+| [`backend/shared_contracts/`](backend/shared_contracts/) | Data contracts shared by ingestion and backend (`SourceSpan`, records, node and relationship types) |
+| [`run-tester.sh`](run-tester.sh) / [`run-tester.ps1`](run-tester.ps1) | One-command tester start on Linux/macOS / Windows ([setup](SETUP.md)) |
+| [`scripts/`](scripts/) | Repository-wide tools: SBOM ([`scripts/sbom/`](scripts/sbom/)), work-package script |
+| [`backend/tests/`](backend/tests/), [`backend/code-ingestion-pipeline/tests/`](backend/code-ingestion-pipeline/tests/), `frontend/src/**/*.test.ts(x)` | Backend API, ingestion and frontend tests ([testing guide](Documentation/development/testing.md)) |
+| [`Documentation/`](Documentation/README.md) | Maintained guides and research (start at the index) |
+| [`Deliverables/`](Deliverables/) | Submitted sprint deliverables, one folder per sprint |
+
+**Where to put new files:** a script used by only one component goes inside that component (for example [`backend/scripts/`](backend/scripts/)). A tool used across components goes in [`scripts/`](scripts/). Tests go in the suite of the component they test.
+
 ## SBOM and legal notices
 
 The repository has one committed SBOM artifact: SPDX 3.0.1 JSON in
