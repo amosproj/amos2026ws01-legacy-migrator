@@ -63,39 +63,8 @@ jobs:
           COMBINATIONS: tuple[tuple[str, tuple[str, ...], dict[str, str], str | None], ...] = (
               ("dev", ("docker-compose.yml",), {}, None),
               ("dev+env-example", ("docker-compose.yml",), {}, ".env.example"),
-              ("dev+graph", ("docker-compose.yml", "docker-compose.graph.yml"), {"GRAPH_RUN_DIR": "/tmp"}, None),
-              (
-                  "tester+reference",
-                  ("docker-compose.tester.yml", "docker-compose.tester.reference.yml"),
-                  {"REFERENCE_SOURCE": "/tmp"},
-                  None,
-              ),
-              (
-                  "tester+linux+reference",
-                  (
-                      "docker-compose.tester.yml",
-                      "docker-compose.tester.linux.yml",
-                      "docker-compose.tester.reference.yml",
-                  ),
-                  {"REFERENCE_SOURCE": "/tmp"},
-                  None,
-              ),
-              (
-                  "tester+remote",
-                  ("docker-compose.tester.yml", "docker-compose.tester.remote.yml"),
-                  {},
-                  None,
-              ),
-              (
-                  "tester+linux+remote",
-                  (
-                      "docker-compose.tester.yml",
-                      "docker-compose.tester.linux.yml",
-                      "docker-compose.tester.remote.yml",
-                  ),
-                  {},
-                  None,
-              ),
+              ("tester", ("docker-compose.tester.yml",), {}, None),
+              ("tester+linux", ("docker-compose.tester.yml", "docker-compose.tester.linux.yml"), {}, None),
           )
 
           root_compose_files = {
