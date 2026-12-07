@@ -8,7 +8,7 @@ dependencies, queryable in natural language and visualized as arc42 views.
 
 Follow the [tester setup](SETUP.md) to start the app from prebuilt images with
 one command. Docker fetches and analyses the pinned `step-06` reference code,
-loads the graph into Neo4j, and serves the chat at <http://localhost:3000>.
+loads the graph into Neo4j, and prints the address for the chat.
 
 ## Develop from source
 
