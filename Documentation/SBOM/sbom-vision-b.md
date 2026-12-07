@@ -1,6 +1,6 @@
 #### SBOM: Vision B (copyleft)
 
-Project: `migration-assistant` **0.1.0** (planning version), licence `AGPL-3.0-or-later`, SBOM version 1, generated 2026-10-24, lifecycle phase *design*. Machine-readable: `sbom-vision-b.cdx.json` (CycloneDX 1.6).
+Project: `migration-assistant` **0.1.0** (planning version), licence `AGPL-3.0-or-later`, SBOM version 1, generated 2026-10-24, lifecycle phase *design*. The non-Python inventory is in the [CycloneDX 1.6 supplement](supplement-vision-b.cdx.json).
 
 | # | Component | Version | Type | Supplier | Licence (SPDX) | Package URL (purl) | Scope | Ev. | Notes |
 |---|---|---|---|---|---|---|---|---|---|

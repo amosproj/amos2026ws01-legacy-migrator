@@ -1,5 +1,8 @@
 # arc42 view rendering trial: Mermaid vs LikeC4 vs Structurizr
 
+This historical experiment accompanies the [arc42 rendering research](../arc42-view-rendering.md).
+The generator and MCP handler use the checked-in sample model.
+
 Reference system: [IBM/application-modernization-javaee-quarkus](https://github.com/IBM/application-modernization-javaee-quarkus)
 (Java EE storefront strangled into a Quarkus catalog service, Kafka events, micro-frontends).
 
@@ -19,6 +22,8 @@ out/structurizr/workspace.dsl <- Structurizr workspace with 3 views
 ```
 
 ## 1. Generate & Test
+
+Run from `Documentation/research-arc42-view-rendering-options/arc42-rendering/`.
 
 ```bash
 python3 generate.py          # writes out/
