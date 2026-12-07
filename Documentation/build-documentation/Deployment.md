@@ -21,7 +21,7 @@ curl -fsS http://localhost:8000/api/health
 curl -fsS http://localhost:3000/
 ~~~
 
-The Compose defaults publish the backend on 8000 and frontend on 3000. The frontend image uses `http://localhost:8000` as its backend URL.
+Development Compose publishes the backend on 8000 and the frontend on 3000 by default. The frontend image forwards same-origin `/api` requests to the backend.
 
 Stop the services with:
 

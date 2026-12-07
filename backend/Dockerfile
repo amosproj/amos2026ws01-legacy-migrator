@@ -1,6 +1,6 @@
 # SunsetTracker backend image (ticket #82): FastAPI query API.
-# Mirrors backend/run.sh: uv-managed Python 3.12 environment. By default the
-# container starts with the built-in mock provider — no model endpoint needed.
+# The container uses a uv-managed Python 3.12 environment and starts with the
+# built-in mock provider unless a model endpoint is configured.
 # To use a real LLM, set LLM_BASE_URL and LLM_NAME via docker compose .env or
 # `docker run -e`. host.docker.internal needs the host-gateway mapping on Linux
 # (docker-compose.yml includes it; docker run needs --add-host).

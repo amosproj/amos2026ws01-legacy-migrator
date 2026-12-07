@@ -16,4 +16,4 @@ The host-side ingestion CLI defaults to `bolt://localhost:7687`. The Compose Neo
 
 ## Frontend backend URL
 
-`VITE_BACKEND_URL` defaults to `http://localhost:8000` in the frontend Dockerfile. The default Compose ports match this URL.
+The frontend image defaults to same-origin `/api` requests through its proxy. Set `VITE_BACKEND_URL` at build time for a separately hosted API.
