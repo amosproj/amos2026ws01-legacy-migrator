@@ -154,9 +154,9 @@ Low – touches only CI workflow definitions (`.github/workflows/backend-tests.y
 
 ## Current state
 
-Status: in progress (Tasks 1–3, Step 5 local checks, and fresh whole-branch review complete; ready for Task 4 Draft PR CI verification)
-Next step: push stacked branch `167` (`--force-with-lease`), open a Draft PR targeting `develop`, verify green `Backend checks` + `Compose and tester checks`, and run the temporary negative `graph-integration` CI test before resetting cleanly.
-Blockers: PR #174 (#163) is open (unmerged); branch `167` is stacked onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) until PR #174 merges into `develop`.
+Status: in progress (Tasks 1–4 complete; PR #177 rebased onto `develop@1edaea0` after PR #174 merged, CI green except the expected `Work files guard` block on `.work/`)
+Next step: Task 5 – run `python3 scripts/work_package.py finish`, copy its output into the PR #177 description, push the signed-off removal commit, and confirm all checks (including `Work files guard`) are green.
+Blockers: none.
 
 ## Plan
 
@@ -165,7 +165,7 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 - [x] 1. Stack branch `167` onto `163-4-refactor-organise-test-discovery-and-verify-cata` (`bd6e037`) and verify #163 local backend + Neo4j integration baseline
 - [x] 2. Update `.github/workflows/backend-tests.yml` (`workflow_dispatch`, PR-only `concurrency`, unified `uv run --locked pytest -ra`, consistent `uv run --locked` flags, `timeout-minutes`, and parallel `graph-integration` job) and validate locally
 - [x] 3. Create `.github/workflows/compose-checks.yml` (parallel `compose-config` inline Python validator + `tester-scripts` Bash/ShellCheck/PowerShell AST checks) and verify positive + negative local checks
-- [ ] 4. Push stacked branch, open Draft PR targeting `develop`, verify green runs + temporary red `graph-integration` negative test (then reset `--force-with-lease` for clean history)
+- [x] 4. Push stacked branch, open Draft PR targeting `develop`, verify green runs + temporary red `graph-integration` negative test (then reset `--force-with-lease` for clean history)
 - [ ] 5. Rebase onto `develop` after PR #174 merges, verify clean diff + green CI, run `work_package.py finish`, and mark PR ready for review
 - [ ] 6. Post-merge: run throwaway overlay-only Draft PR check (`docker-compose.tester.linux.yml`), link Actions run on issue #167, and close without merging
 
@@ -175,6 +175,7 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 - 2026-12-05 – Use `uv run --locked` consistently across all commands in `.github/workflows/backend-tests.yml`, add PR-only `concurrency` (`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`), and add `timeout-minutes` (`10` for `test`, `15` for `graph-integration`). Why: aligns with `Documentation/development/testing.md`, prevents hung Neo4j image pulls from stalling runners, and preserves push runs on `develop`/`main`.
 - 2026-12-05 – Implement `.github/workflows/compose-checks.yml` with a single inline `python3` validator in parallel job `compose-config` (plus parallel job `tester-scripts`, each `timeout-minutes: 5`), validating the 6 post-#148 Compose combinations plus `docker-compose.yml` with `--env-file .env.example`, guarding both `docker-compose*.yml` and `docker-compose*.yaml`, asserting non-vacuous repo-relative bind-mount checks, and hardening `pwsh` AST parsing with `$ErrorActionPreference="Stop"` and `(Resolve-Path "run-tester.ps1").Path`. Why: honors the strict `.github/workflows/` boundary (no new files under `scripts/`), ensures `.env.example` trigger runs actually parse `.env.example`, separates Compose vs. launcher failures in GitHub PR checks, and avoids duplicated matrix lists. Rejected helper scripts in `scripts/`, pure Bash+`jq` loops, and single-job layout.
 - 2026-12-05 – Verify green CI and the temporary negative `graph-integration` failure on a Draft PR targeting `develop` from the stacked branch, then clean up the negative commit with `git reset --hard HEAD~1` and `git push --force-with-lease`. Why: brand-new workflows cannot be triggered via `workflow_dispatch` before reaching the default branch, and resetting the temporary commit keeps branch history clean. Rejected `git revert` cluttering history.
+- 2026-12-07 – Run the temporary negative `graph-integration` check directly on ready-for-review PR #177 instead of switching it back to Draft. Why: developer's choice; the red commit was short-lived and reset immediately. Rejected toggling PR #177 back to Draft.
 
 ## Validation log
 
@@ -192,6 +193,9 @@ Detailed plan: [`docs/superpowers/plans/2026-12-05-issue-167-ci-graph-integratio
 - 2026-12-05 – whole-branch review (`bd6e037..33354fd`, fresh `pro` reviewer subagent): 0 Critical, 0 Important, 4 Minor (deferred/tracked).
 - 2026-12-05 – code review (`06557834..a72c2f3b`, Senior Code Reviewer subagent): 0 Critical, 0 Important, 3 Minor; applied all 3 minor polish fixes in `.github/workflows/compose-checks.yml` (`[Console]::Error.WriteLine` in `pwsh` parse loop, symlink-aware `find_repo_relative` bind-mount guard rejecting broken/escaping repo-local symlinks, and `p.is_file() or p.is_symlink()` in Compose root coverage).
 - 2026-12-05 – repo root: re-verified `.github/workflows/compose-checks.yml` (PyYAML structure, `ruff check` on extracted Python script, `bash -n run-tester.sh`, positive run across all 7 Compose combinations + 3 repo-relative bind mounts, valid internal symlink positive edge case, and 5 negative cases: dangling root Compose symlink, broken escaping repo-local bind-mount symlink, existing escaping repo-local bind-mount symlink, missing bind mount, malformed `.env.example`) – passed (`pwsh` and `shellcheck` absent on macOS; to be verified on `ubuntu-latest` in Task 4).
+- 2026-12-07 – GitHub Actions on PR #177 at `d30e7cd` (rebased onto `develop@1edaea0`): `Backend checks` run 47794480148 – passed (`Python 3.12` and `Graph integration`; Graph integration log: `3 passed in 2.70s`, `Verified 3 Catalog Neo4j integration tests with 0 skips.`); `Compose and tester checks` run 47794480092 – passed (`Compose configuration and bind mounts`, plus `Tester launcher scripts` with `run-tester.sh` bash/ShellCheck and `run-tester.ps1` `pwsh` AST steps green on `ubuntu-latest`); `Work files guard` run 47794480178 – failed as expected because `.work/` is still present on a ready-for-review PR (resolved in Task 5).
+- 2026-12-07 – negative CI check: temporary signed-off commit `716717b` adding `@pytest.mark.skip` to `test_chat_streams_commit_sha_mismatch_before_calling_model` – `Backend checks` run 47795913502 (https://github.com/amosproj/amos2026ws01-legacy-migrator/actions/runs/47795913502) failed RED as expected (`Graph integration`: `2 passed, 1 skipped`, `Error: 1 required Catalog Neo4j test(s) were skipped.`, exit code 1; `Python 3.12` stayed green); then `git reset --hard d30e7cd` and `git push --force-with-lease` restored clean branch history (`origin` back at `d30e7cd`).
+- 2026-12-07 – repo root: `git diff origin/develop -- .github/workflows/container-images.yml .github/workflows/sbom.yml .github/workflows/frontend-tests.yml .github/workflows/work-files-guard.yml` – passed (no output).
 
 ## Noticed, out of scope
 
