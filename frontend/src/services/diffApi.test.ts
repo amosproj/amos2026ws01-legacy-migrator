@@ -260,14 +260,34 @@ describe('Diff API service', () => {
       await expect(explainDiff(sampleRequest)).rejects.toThrow(BACKEND_UNREACHABLE_MESSAGE);
     });
 
-    it('propagates AbortError untouched when signal is aborted', async () => {
+    it('propagates AbortError untouched when signal is aborted before or during body read', async () => {
       const abortErr = new DOMException('Aborted', 'AbortError');
-      vi.spyOn(globalThis, 'fetch').mockRejectedValue(abortErr);
+      vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(abortErr);
 
       const controller = new AbortController();
       controller.abort();
 
       await expect(explainDiff(sampleRequest, controller.signal)).rejects.toBe(abortErr);
+
+      const encoder = new TextEncoder();
+      const bodyAbortErr = new DOMException('Body aborted', 'AbortError');
+      const bodyController = new AbortController();
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_input, init) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(streamController) {
+            streamController.enqueue(encoder.encode('{"summary":'));
+            init?.signal?.addEventListener('abort', () => {
+              streamController.error(bodyAbortErr);
+            });
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 200 }));
+      });
+
+      const pending = explainDiff(sampleRequest, bodyController.signal);
+      bodyController.abort();
+
+      await expect(pending).rejects.toBe(bodyAbortErr);
     });
   });
 });

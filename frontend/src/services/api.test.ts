@@ -238,6 +238,18 @@ describe('Frontend API Service', () => {
       ).rejects.toThrow('LLM provider request failed');
     });
 
+    it('rejects malformed NDJSON stream events at the API boundary', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response(ndjsonBody([JSON.stringify({ type: 'content', text: 42 })]), {
+          status: 200,
+        }),
+      );
+
+      await expect(
+        submitMigrationQuery({ query: 'malformed-event', stepId: 'step-06' }, noopCallbacks),
+      ).rejects.toThrow('Backend returned an invalid stream event.');
+    });
+
     it('throws on empty answers and missing response bodies', async () => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
         new Response(ndjsonBody([JSON.stringify({ type: 'thinking', text: 'Only thinking' })]), {

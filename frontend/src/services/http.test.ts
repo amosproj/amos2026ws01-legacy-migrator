@@ -8,6 +8,7 @@ import {
   fetchBackend,
   fetchJson,
   isAbortError,
+  isRecord,
   parseApiError,
 } from './http';
 
@@ -115,6 +116,49 @@ describe('http service helpers', () => {
       expect(empty.detail).toBe('');
       expect(empty.message).toBe('Backend returned HTTP 503');
     });
+
+    it('rethrows AbortError untouched and falls back to status-only ApiError on broken error-body streams', async () => {
+      const encoder = new TextEncoder();
+      const abortErr = new DOMException('Error body read aborted', 'AbortError');
+      const controller = new AbortController();
+
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_input, init) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(streamController) {
+            streamController.enqueue(encoder.encode('{"detail":'));
+            init?.signal?.addEventListener('abort', () => {
+              streamController.error(abortErr);
+            });
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 502 }));
+      });
+
+      const abortedRequest = fetchBackend('/error-aborted', { signal: controller.signal });
+      controller.abort();
+      await expect(abortedRequest).rejects.toBe(abortErr);
+
+      const brokenStream = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          streamController.enqueue(encoder.encode('{"detail":'));
+          streamController.error(new TypeError('network stream reset'));
+        },
+      });
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(brokenStream, { status: 502 }),
+      );
+
+      let caught: unknown;
+      try {
+        await fetchBackend('/error-broken-stream');
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ApiError);
+      expect((caught as ApiError).status).toBe(502);
+      expect((caught as ApiError).detail).toBe('');
+      expect((caught as ApiError).message).toBe('Backend returned HTTP 502');
+    });
   });
 
   describe('fetchBackend and fetchJson', () => {
@@ -171,16 +215,56 @@ describe('http service helpers', () => {
       expect((caught as ApiError).code).toBe('bad_req');
     });
 
-    it('parses JSON in fetchJson and throws on invalid JSON', async () => {
+    it('parses and narrows JSON in fetchJson and throws on invalid JSON or parser rejection', async () => {
+      const parseOkFlag = (payload: unknown): { ok: boolean } => {
+        if (!isRecord(payload) || typeof payload.ok !== 'boolean') {
+          throw new Error('Unexpected payload shape.');
+        }
+        return { ok: payload.ok };
+      };
+
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
         new Response(JSON.stringify({ ok: true }), { status: 200 }),
       );
-      await expect(fetchJson('/ok')).resolves.toEqual({ ok: true });
+      const parsed: { ok: boolean } = await fetchJson('/ok', parseOkFlag);
+      expect(parsed).toEqual({ ok: true });
+
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: 'nope' }), { status: 200 }),
+      );
+      await expect(fetchJson('/bad-shape', parseOkFlag)).rejects.toThrow(
+        'Unexpected payload shape.',
+      );
 
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
         new Response('not-json', { status: 200 }),
       );
-      await expect(fetchJson('/bad-json')).rejects.toThrow('Backend returned invalid JSON.');
+      await expect(fetchJson('/bad-json', parseOkFlag)).rejects.toThrow(
+        'Backend returned invalid JSON.',
+      );
+    });
+
+    it('rethrows AbortError untouched when response.json() is aborted mid-body', async () => {
+      const encoder = new TextEncoder();
+      const abortErr = new DOMException('Body read aborted', 'AbortError');
+      const controller = new AbortController();
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(streamController) {
+            streamController.enqueue(encoder.encode('{"ok":'));
+            init?.signal?.addEventListener('abort', () => {
+              streamController.error(abortErr);
+            });
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 200 }));
+      });
+
+      const pending = fetchJson('/partial', (payload) => payload, { signal: controller.signal });
+      controller.abort();
+
+      await expect(pending).rejects.toBe(abortErr);
     });
   });
 

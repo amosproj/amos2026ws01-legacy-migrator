@@ -5,14 +5,10 @@ import {
   Repository,
   RepositoryProvider,
 } from '../types/diff';
-import { fetchJson } from './http';
+import { fetchJson, isRecord } from './http';
 
 const INVALID_REPOSITORY_LIST_MESSAGE = 'The repository service returned an invalid list.';
 const INVALID_EXPLANATION_MESSAGE = 'The comparison service returned an invalid explanation.';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
@@ -71,6 +67,13 @@ function parseRepository(raw: unknown): Repository {
   };
 }
 
+function parseRepositoryList(payload: unknown): Repository[] {
+  if (!Array.isArray(payload)) {
+    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
+  }
+  return payload.map(parseRepository);
+}
+
 function parseDiffFile(raw: unknown): DiffFile {
   if (!isRecord(raw)) {
     throw new Error(INVALID_EXPLANATION_MESSAGE);
@@ -121,19 +124,14 @@ function parseDiffExplanation(raw: unknown): DiffExplanation {
 }
 
 export async function listRepositories(signal?: AbortSignal): Promise<Repository[]> {
-  const payload = await fetchJson('/repositories', { signal });
-  if (!Array.isArray(payload)) {
-    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
-  }
-  return payload.map(parseRepository);
+  return fetchJson('/repositories', parseRepositoryList, { signal });
 }
 
 export async function explainDiff(request: DiffRequest, signal?: AbortSignal): Promise<DiffExplanation> {
-  const payload = await fetchJson('/diff/explain', {
+  return fetchJson('/diff/explain', parseDiffExplanation, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
     signal,
   });
-  return parseDiffExplanation(payload);
 }

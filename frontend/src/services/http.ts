@@ -1,9 +1,13 @@
-/** Shared backend URL resolution, HTTP error parsing, and fetch helpers. */
+/** Shared backend URL resolution, HTTP error parsing, and typesafe fetch helpers. */
 
 export const BACKEND_UNREACHABLE_MESSAGE =
   'Backend unreachable. Is the backend running on port 8000?';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export type AbortError = (DOMException | Error) & { readonly name: 'AbortError' };
+export type JsonParser<T> = (payload: unknown) => T;
+
+/** Narrow an unknown value to a plain key-value record. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -22,8 +26,8 @@ export function apiUrl(path: string, baseUrl: string = API_BASE_URL): string {
   return normalizedPath ? `${baseUrl}/${normalizedPath}` : baseUrl;
 }
 
-/** Return true when `error` represents an aborted fetch or stream read. */
-export function isAbortError(error: unknown): boolean {
+/** Type guard returning true when `error` represents an aborted fetch or stream read. */
+export function isAbortError(error: unknown): error is AbortError {
   return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
 }
 
@@ -61,7 +65,15 @@ function formatValidationEntry(entry: unknown): string {
 
 /** Extract FastAPI error payloads (string, `{code, message}`, or 422 arrays) into an `ApiError`. */
 export async function parseApiError(response: Response): Promise<ApiError> {
-  const rawBody = (await response.text()).trim();
+  let rawBody: string;
+  try {
+    rawBody = (await response.text()).trim();
+  } catch (error: unknown) {
+    if (isAbortError(error)) {
+      throw error;
+    }
+    return new ApiError(response.status);
+  }
   if (!rawBody) {
     return new ApiError(response.status);
   }
@@ -115,12 +127,21 @@ export async function fetchBackend(path: string, init?: RequestInit): Promise<Re
   return response;
 }
 
-/** Fetch a backend endpoint and parse its response body as JSON. */
-export async function fetchJson(path: string, init?: RequestInit): Promise<unknown> {
+/** Fetch a backend endpoint, parse its JSON body safely, and narrow it with `parse`. */
+export async function fetchJson<T>(
+  path: string,
+  parse: JsonParser<T>,
+  init?: RequestInit,
+): Promise<T> {
   const response = await fetchBackend(path, init);
+  let payload: unknown;
   try {
-    return await response.json();
+    payload = await response.json();
   } catch (error: unknown) {
+    if (isAbortError(error)) {
+      throw error;
+    }
     throw new Error('Backend returned invalid JSON.', { cause: error });
   }
+  return parse(payload);
 }

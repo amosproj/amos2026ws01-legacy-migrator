@@ -1,5 +1,5 @@
 import { QueryRequest, QueryResponse, SourceEvidence } from '../types/chat';
-import { apiUrl, fetchBackend } from './http';
+import { apiUrl, fetchBackend, isRecord } from './http';
 import { INITIAL_SUGGESTIONS } from './mockData';
 
 export interface HealthStatus {
@@ -17,11 +17,10 @@ export async function checkBackendHealth(): Promise<HealthStatus> {
 
     if (res.ok) {
       const data: unknown = await res.json();
-      if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
-        const record = data as Record<string, unknown>;
-        const service = typeof record.service === 'string' ? record.service : 'sunsettracker';
-        const version = typeof record.version === 'string' ? record.version : '0.2.0';
-        const model = typeof record.model === 'string' ? record.model : 'unknown';
+      if (isRecord(data)) {
+        const service = typeof data.service === 'string' ? data.service : 'sunsettracker';
+        const version = typeof data.version === 'string' ? data.version : '0.2.0';
+        const model = typeof data.model === 'string' ? data.model : 'unknown';
         return {
           backendAvailable: true,
           model,
@@ -43,23 +42,24 @@ export async function checkBackendHealth(): Promise<HealthStatus> {
 }
 
 function readEvidence(text: string): SourceEvidence[] {
-  const fragments: SourceEvidence[] = JSON.parse(text);
+  const fragments: unknown = JSON.parse(text);
   if (!Array.isArray(fragments)) return [];
 
   const byUrl = new Map<string, SourceEvidence>();
   for (const item of fragments) {
-    const position = item?.position;
+    if (!isRecord(item) || !isRecord(item.position)) continue;
+    const { position, githubUrl, fragment } = item;
     if (
-      !position || typeof item.githubUrl !== 'string' || typeof item.fragment !== 'string' ||
+      typeof githubUrl !== 'string' || typeof fragment !== 'string' ||
       typeof position.repoId !== 'string' || !position.repoId ||
       typeof position.path !== 'string' || !position.path ||
       typeof position.commitSha !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(position.commitSha) ||
-      !Number.isSafeInteger(position.startLine) || position.startLine < 1 ||
-      !Number.isSafeInteger(position.endLine) || position.endLine < position.startLine
+      typeof position.startLine !== 'number' || !Number.isSafeInteger(position.startLine) || position.startLine < 1 ||
+      typeof position.endLine !== 'number' || !Number.isSafeInteger(position.endLine) || position.endLine < position.startLine
     ) continue;
 
     try {
-      const url = new URL(item.githubUrl);
+      const url = new URL(githubUrl);
       const [, owner, ...file] = decodeURIComponent(url.pathname).split('/');
       const expectedFile = `${position.repoId}/blob/${position.commitSha}/${position.path}`;
       const start = `#L${position.startLine}`;
@@ -69,12 +69,30 @@ function readEvidence(text: string): SourceEvidence[] {
         file.join('/') !== expectedFile ||
         (url.hash !== range && !(position.startLine === position.endLine && url.hash === start))
       ) continue;
-      byUrl.set(url.href, { ...item, githubUrl: url.href });
+      byUrl.set(url.href, {
+        position: {
+          repoId: position.repoId,
+          path: position.path,
+          commitSha: position.commitSha,
+          startLine: position.startLine,
+          endLine: position.endLine,
+        },
+        githubUrl: url.href,
+        fragment,
+      });
     } catch {
       // A malformed source link is not evidence the reader can open.
     }
   }
   return [...byUrl.values()];
+}
+
+function parseStreamEvent(line: string): { type: string; text: string } {
+  const parsed: unknown = JSON.parse(line);
+  if (!isRecord(parsed) || typeof parsed.type !== 'string' || typeof parsed.text !== 'string') {
+    throw new Error('Backend returned an invalid stream event.');
+  }
+  return { type: parsed.type, text: parsed.text };
 }
 
 export interface StreamCallbacks {
@@ -122,7 +140,7 @@ export async function submitMigrationQuery(
 
   const handleLine = (line: string) => {
     if (!line.trim()) return;
-    const event = JSON.parse(line) as { type: string; text: string };
+    const event = parseStreamEvent(line);
     if (event.type === 'content') {
       answer += event.text;
       callbacks.onDelta(event.text);
