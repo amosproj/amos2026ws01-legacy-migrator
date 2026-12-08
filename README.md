@@ -31,8 +31,9 @@ Ingestion pipeline (including the reference loader): see the [setup guide](backe
 | [`backend/code-ingestion-pipeline/`](backend/code-ingestion-pipeline/) | Ingestion package `migration_assistant` with the `ingest` and `persist-handoff` commands ([README](backend/code-ingestion-pipeline/README.md)) |
 | [`backend/shared_contracts/`](backend/shared_contracts/) | Data contracts shared by ingestion and backend (`SourceSpan`, records, node and relationship types) |
 | [`run-tester.sh`](run-tester.sh) / [`run-tester.ps1`](run-tester.ps1) | One-command tester start on Linux/macOS / Windows ([setup](SETUP.md)) |
+| [`frontend/start.sh`](frontend/start.sh) | Frontend development launcher |
 | [`scripts/`](scripts/) | Repository-wide tools: SBOM ([`scripts/sbom/`](scripts/sbom/)), work-package script |
-| [`backend/tests/`](backend/tests/), [`backend/code-ingestion-pipeline/tests/`](backend/code-ingestion-pipeline/tests/), `frontend/src/**/*.test.ts(x)` | Backend API, ingestion and frontend tests ([testing guide](Documentation/development/testing.md)) |
+| [`backend/tests/`](backend/tests/), [`backend/code-ingestion-pipeline/tests/`](backend/code-ingestion-pipeline/tests/), [`frontend/src/`](frontend/src/) (`*.test.ts` and `*.test.tsx`) | Backend API, ingestion and frontend tests ([testing guide](Documentation/development/testing.md)) |
 | [`Documentation/`](Documentation/README.md) | Maintained guides and research (start at the index) |
 | [`Deliverables/`](Deliverables/) | Submitted sprint deliverables, one folder per sprint |
 
