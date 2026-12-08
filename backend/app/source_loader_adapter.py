@@ -4,15 +4,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Self
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from shared_contracts.source_file import SourceFile
 
 from .source_fragments import FragmentPosition, SourceFragmentError
-
-
-class _LegacyLoadResult(BaseModel):
-    files: list[SourceFile]
 
 
 class LoaderFragmentFetcher:
@@ -37,12 +33,6 @@ class LoaderFragmentFetcher:
     @classmethod
     def from_export(cls, path: Path) -> Self:
         with path.open(encoding="utf-8") as source:
-            if path.suffix.lower() != ".jsonl":
-                try:
-                    return cls(_LegacyLoadResult.model_validate_json(source.read()).files)
-                except ValidationError as exc:
-                    raise ValueError(f"invalid loader export in {path}") from exc
-
             files = []
             for line_number, line in enumerate(source, start=1):
                 try:
