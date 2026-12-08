@@ -59,7 +59,7 @@ for "views stay accurate as the system changes".
 
 ## 6. Trial on a reference system
 
-Spike in `arc42-rendering/` using [IBM/application-modernization-javaee-quarkus](https://github.com/IBM/application-modernization-javaee-quarkus)
+The [historical rendering experiment](arc42-rendering/README.md) uses [IBM/application-modernization-javaee-quarkus](https://github.com/IBM/application-modernization-javaee-quarkus)
 (Java EE monolith, strangled Quarkus catalog service, Kafka, micro-frontends).
 
 - `model/views.json` stands in for the graph query result; `generate.py` (pure Python) writes all three views in Mermaid (+ tables), LikeC4 and Structurizr.

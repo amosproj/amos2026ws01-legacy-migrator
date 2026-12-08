@@ -1,4 +1,4 @@
-# Stage comparison (research, #131)
+# Stage comparison CLI
 
 Compares two persisted ingestion runs of the reference project (for example
 `step-05` against `step-06`) and reports which components, files, symbols and
