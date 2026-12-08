@@ -15,6 +15,11 @@ on:
     paths:
       - "backend/**"
       - ".github/workflows/backend-tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ jobs:
   test:
     name: Python 3.12
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Check out repository
@@ -46,26 +52,46 @@ jobs:
 
       - name: Lint and check formatting
         run: |
-          uv run ruff check .
-          uv run ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
 
       - name: Typecheck
-        run: uv run ty check
+        run: uv run --locked ty check
 
-      - name: Run query API unit tests
-        run: uv run pytest tests -v
-
-      - name: Run code ingestion pipeline unit tests
-        working-directory: backend/code-ingestion-pipeline
-        run: uv run --project .. pytest tests -v
+      - name: Run backend unit tests
+        run: uv run --locked pytest -ra
 
       - name: Validate bytecode compilation and API startup
         run: |
-          uv run python -m compileall -q app shared_contracts code-ingestion-pipeline/src
-          uv run python -c "
+          uv run --locked python -m compileall -q app shared_contracts code-ingestion-pipeline/src
+          uv run --locked python -c "
           from fastapi.testclient import TestClient
           from app.main import app
           with TestClient(app) as client:
               r = client.get('/api/health')
               assert r.status_code == 200, r.text
           "
+
+  graph-integration:
+    name: Graph integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run Catalog Neo4j integration verification
+        run: uv run --locked python scripts/verify_catalog_neo4j.py
