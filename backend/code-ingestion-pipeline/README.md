@@ -287,6 +287,4 @@ repository membership. Fixing it requires a separate output-contract change.
 
 See the [testing guide](../../Documentation/development/testing.md) for backend
 and ingestion test commands, including optional runs against a local reference
-checkout and a disposable Neo4j instance.
-
-Unit tests use temporary local Git repositories and need no GitHub connection or live Neo4j instance. See the [testing guide](../../Documentation/development/testing.md) for running `test_neo4j_persistence.py` against a disposable Neo4j container and opt-in `REFERENCE_SOURCE` checks.
+checkout and a disposable Neo4j instance. 
