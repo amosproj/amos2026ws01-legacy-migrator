@@ -1,6 +1,6 @@
 #### SBOM: Vision A (permissive)
 
-Project: `migration-assistant` **0.1.0** (planning version), licence `Apache-2.0`, SBOM version 1, generated 2026-10-24, lifecycle phase *design*. Machine-readable: `sbom-vision-a.cdx.json` (CycloneDX 1.6).
+Project: `migration-assistant` **0.1.0** (planning version), licence `Apache-2.0`, SBOM version 1, generated 2026-10-24, lifecycle phase *design*. The non-Python inventory is in the [CycloneDX 1.6 supplement](supplement-vision-a.cdx.json).
 
 | # | Component | Version | Type | Supplier | Licence (SPDX) | Package URL (purl) | Scope | Ev. | Notes |
 |---|---|---|---|---|---|---|---|---|---|
