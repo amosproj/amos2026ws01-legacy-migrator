@@ -1,95 +1,137 @@
-import { DiffExplanation, DiffRequest, Repository } from '../types/diff'
+import {
+  DiffExplanation,
+  DiffFile,
+  DiffRequest,
+  Repository,
+  RepositoryProvider,
+} from '../types/diff';
+import { fetchJson, isRecord } from './http';
 
-// Decoupled architecture: the browser calls the backend origin directly.
-// Vite bakes VITE_BACKEND_URL (origin only, no path) into the build
-// (Dockerfile ARG); in dev it is unset, so requests stay relative and the
-// Vite dev/preview proxy forwards them to the backend on 127.0.0.1:8000.
-const API_BASE_URL = `${import.meta.env.VITE_BACKEND_URL ?? ''}/api`
+const INVALID_REPOSITORY_LIST_MESSAGE = 'The repository service returned an invalid list.';
+const INVALID_EXPLANATION_MESSAGE = 'The comparison service returned an invalid explanation.';
 
-export const MOCK_REPOSITORIES: Repository[] = [
-  {
-    id: 'legacy-migrator',
-    provider: 'github',
-    fullName: 'amosproj/amos2026ws01-legacy-migrator',
-    defaultBranch: 'main',
-    branches: ['main', 'develop', 'feature/account-api'],
-    description: 'Legacy migration knowledge base',
-    url: 'https://github.com/amosproj/amos2026ws01-legacy-migrator',
-  },
-]
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
 
-const MOCK_EXPLANATION: DiffExplanation = {
-  summary: 'Moves account lookups from the legacy service to the target API while preserving the billing worker contract.',
-  risk: 'medium',
-  files: [
-    {
-      path: 'src/account/account-service.ts',
-      status: 'modified',
-      additions: 24,
-      deletions: 8,
-      explanation: 'Replaces the direct legacy database lookup with the typed target Account API client.',
-      patch: '- const account = legacyDb.findAccount(accountId)\n+ const account = await accountApi.getAccount(accountId)\n+ return account',
-    },
-    {
-      path: 'src/account/account-api.ts',
-      status: 'added',
-      additions: 38,
-      deletions: 0,
-      explanation: 'Adds the HTTP boundary used by the migrated account service.',
-      patch: '+ export async function getAccount(accountId: string) {\n+   return client.get(`/accounts/${accountId}`)\n+ }',
-    },
-  ],
-  warnings: ['The billing worker still calls the legacy account service directly.'],
+function isProvider(value: unknown): value is RepositoryProvider {
+  return value === 'github' || value === 'gitlab' || value === 'bitbucket';
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function parseRepository(raw: unknown): Repository {
+  if (!isRecord(raw)) {
+    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
+  }
+
+  let id: string;
+  if (typeof raw.id === 'number' && Number.isFinite(raw.id)) {
+    id = String(raw.id);
+  } else if (isNonEmptyString(raw.id)) {
+    id = raw.id.trim();
+  } else {
+    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
+  }
+
+  if (!isProvider(raw.provider) || !isNonEmptyString(raw.fullName) || !isNonEmptyString(raw.defaultBranch)) {
+    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
+  }
+
+  let branches: string[];
+  if (raw.branches === undefined || raw.branches === null) {
+    branches = [raw.defaultBranch];
+  } else if (Array.isArray(raw.branches) && raw.branches.every(isNonEmptyString)) {
+    branches = raw.branches.length > 0 ? raw.branches : [raw.defaultBranch];
+  } else {
+    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
+  }
+
+  if (raw.description !== undefined && raw.description !== null && typeof raw.description !== 'string') {
+    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
+  }
+  if (raw.url !== undefined && raw.url !== null && typeof raw.url !== 'string') {
+    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
+  }
+
+  return {
+    id,
+    provider: raw.provider,
+    fullName: raw.fullName,
+    defaultBranch: raw.defaultBranch,
+    branches,
+    ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
+    ...(typeof raw.url === 'string' ? { url: raw.url } : {}),
+  };
+}
+
+function parseRepositoryList(payload: unknown): Repository[] {
+  if (!Array.isArray(payload)) {
+    throw new Error(INVALID_REPOSITORY_LIST_MESSAGE);
+  }
+  return payload.map(parseRepository);
+}
+
+function parseDiffFile(raw: unknown): DiffFile {
+  if (!isRecord(raw)) {
+    throw new Error(INVALID_EXPLANATION_MESSAGE);
+  }
+
+  if (
+    !isNonEmptyString(raw.path) ||
+    (raw.status !== 'modified' && raw.status !== 'added' && raw.status !== 'deleted') ||
+    !isNonNegativeInteger(raw.additions) ||
+    !isNonNegativeInteger(raw.deletions) ||
+    typeof raw.explanation !== 'string' ||
+    typeof raw.patch !== 'string'
+  ) {
+    throw new Error(INVALID_EXPLANATION_MESSAGE);
+  }
+
+  return {
+    path: raw.path,
+    status: raw.status,
+    additions: raw.additions,
+    deletions: raw.deletions,
+    explanation: raw.explanation,
+    patch: raw.patch,
+  };
+}
+
+function parseDiffExplanation(raw: unknown): DiffExplanation {
+  if (!isRecord(raw)) {
+    throw new Error(INVALID_EXPLANATION_MESSAGE);
+  }
+
+  if (
+    typeof raw.summary !== 'string' ||
+    (raw.risk !== 'low' && raw.risk !== 'medium' && raw.risk !== 'high') ||
+    !Array.isArray(raw.files) ||
+    !Array.isArray(raw.warnings) ||
+    !raw.warnings.every((warning): warning is string => typeof warning === 'string')
+  ) {
+    throw new Error(INVALID_EXPLANATION_MESSAGE);
+  }
+
+  return {
+    summary: raw.summary,
+    risk: raw.risk,
+    files: raw.files.map(parseDiffFile),
+    warnings: raw.warnings,
+  };
 }
 
 export async function listRepositories(signal?: AbortSignal): Promise<Repository[]> {
-  try {
-    const response = await fetch(`${API_BASE_URL}/repositories`, { signal })
-    if (!response.ok) throw new Error(await responseError(response))
-    const repositories = await response.json() as Repository[]
-    if (!Array.isArray(repositories)) throw new Error('The repository service returned an invalid list.')
-    return repositories.map((repository) => ({
-      ...repository,
-      branches: repository.branches?.length
-        ? repository.branches
-        : MOCK_REPOSITORIES.find((mock) => mock.fullName === repository.fullName)?.branches ?? [
-            repository.defaultBranch,
-          ],
-    }))
-  } catch (error) {
-    if (signal?.aborted) throw error
-    return MOCK_REPOSITORIES
-  }
+  return fetchJson('/repositories', parseRepositoryList, { signal });
 }
 
 export async function explainDiff(request: DiffRequest, signal?: AbortSignal): Promise<DiffExplanation> {
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE_URL}/diff/explain`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request),
-      signal,
-    })
-  } catch (error) {
-    if (signal?.aborted) throw error
-    await new Promise((resolve) => window.setTimeout(resolve, 350))
-    return MOCK_EXPLANATION
-  }
-  if (!response.ok) throw new Error(await responseError(response))
-  return await response.json() as DiffExplanation
-}
-
-async function responseError(response: Response): Promise<string> {
-  if (response.status === 404) {
-    return 'The backend does not have the Git comparison endpoint. Restart the backend and try again.'
-  }
-  const fallback = `The backend returned ${response.status}. Please try again.`
-  const body = await response.text()
-  try {
-    const payload = JSON.parse(body) as { detail?: unknown }
-    return typeof payload.detail === 'string' && payload.detail.trim() ? payload.detail : fallback
-  } catch {
-    return fallback
-  }
+  return fetchJson('/diff/explain', parseDiffExplanation, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  });
 }
