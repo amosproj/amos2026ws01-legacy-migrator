@@ -31,7 +31,6 @@ Before deciding how the system should respond, we need to distinguish **infrastr
 | Code | Meaning | Expected Behaviour |
 | :--- | :--- | :--- |
 | `invalid_graph_run` | Configured `GRAPH_RUN_DIR` has missing or unreadable `sources.jsonl` / `snapshot-identity.json`. | Emit NDJSON `error` event; surface configuration failure. |
-| `graph_integration_unavailable` | Required Neo4j / ingestion modules are not installed. | Emit NDJSON `error` event. |
 | `commit_sha_mismatch` | Persisted graph snapshot and `sources.jsonl` point to different commits (integrity violation). | Emit NDJSON `error` event (preserves existing contract in `backend/tests/test_graph_fragments.py`). |
 | `graph_lookup_failed` | Neo4j connection/query failed at runtime. | Emit NDJSON `error` event. |
 | `LlmError` | Model provider HTTP/transport failure or timeout. | Emit NDJSON `error` event. |
@@ -145,7 +144,7 @@ Key rules for Layer 1:
 3. **Detect comparison-side gaps deterministically:**
    - If the question references a stage not present in `loaded_scope` (e.g., mentions `step-05` while only `step-06` is loaded) or requests a comparison between two repositories when only `legacy-example-catalog-service` is indexed, populate `missing_evidence` with the exact missing stage/component and cap `status` at `"insufficient"` (if zero relevant fragments) or `"partial"` (if one side's fragments were found).
    - Align with `Documentation/architecture/architecture-contract.md` (`unknown_policy`): never infer correspondence by filename similarity alone; if no `SAME_ENTITY_AS` or explicit mapping exists across repositories, explicitly record `"No confirmed legacy-to-target mapping evidence"` in `missing_evidence`.
-4. **Preserve hard errors:** Keep raising `SourceFragmentError` for `invalid_graph_run`, `graph_integration_unavailable`, `commit_sha_mismatch`, and `graph_lookup_failed`.
+4. **Preserve hard errors:** Keep raising `SourceFragmentError` for `invalid_graph_run`, `commit_sha_mismatch`, and `graph_lookup_failed`.
 
 ### 4.2 Layer 2 — LLM Grounding & Abstention (`backend/app/query_service.py`)
 

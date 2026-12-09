@@ -8,6 +8,7 @@
 | Set up a local development checkout | [Development setup](../SETUP.md#development-setup) and [backend startup and configuration](../backend/README.md#setup-and-start) |
 | Load a pinned reference stage and persist its graph | [Ingestion pipeline](../backend/code-ingestion-pipeline/README.md) |
 | Run automated tests and static checks | [Testing guide](development/testing.md) |
+| Check the migration questions and expected source evidence | [Acceptance test baseline](acceptance-test-baseline.md) |
 | Build and publish container images | [Container builds](containers.md) |
 | Generate the SPDX SBOM and legal notices | [SBOM generation](../README.md#sbom-and-legal-notices) using [`scripts/sbom/`](../scripts/sbom/) |
 | Compare two saved ingestion runs | [Stage comparison CLI](stage-comparison.md) |

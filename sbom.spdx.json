@@ -3,8 +3,8 @@
   "@graph": [
     {
       "@id": "_:CreationInfo-AMOS",
-      "comment": "SBOM-Version: sha256:65d9e410f2ed1ee14a45aa4503fc204f6ab47b7f00e8a678528722b18c37e782; SPDX 3.0.1 source SBOM; generated from backend/uv.lock and frontend/package-lock.json.",
-      "created": "2026-11-25T08:38:18Z",
+      "comment": "SBOM-Version: sha256:230e405c48c0f36122f76e2584c949eeddcf02d36eaf4d3a7753f4dbc219d209; SPDX 3.0.1 source SBOM; generated from backend/uv.lock and frontend/package-lock.json.",
+      "created": "2026-12-09T00:06:55Z",
       "createdBy": [
         "SPDXRef:Agent-98ec22ac510fc3108181"
       ],
@@ -2314,16 +2314,6 @@
     },
     {
       "creationInfo": "_:CreationInfo-AMOS",
-      "from": "SPDXRef:DocumentRoot-Directory-SunsetTracker",
-      "relationshipType": "hasDistributionArtifact",
-      "spdxId": "SPDXRef:Relationship-254696d21eb32eb655a7",
-      "to": [
-        "SPDXRef:DistributionArtifact-8272beefaafd5c43aa2c"
-      ],
-      "type": "Relationship"
-    },
-    {
-      "creationInfo": "_:CreationInfo-AMOS",
       "from": "SPDXRef:Package-npm-d3-a488b300498be29a",
       "relationshipType": "dependsOn",
       "spdxId": "SPDXRef:Relationship-2564ac3b951e53f6d352",
@@ -2517,6 +2507,16 @@
       "spdxId": "SPDXRef:Relationship-2cf0ad72e1fcada33749",
       "to": [
         "SPDXRef:LicenseExpression-e5dcffe836b6ec8a58e4"
+      ],
+      "type": "Relationship"
+    },
+    {
+      "creationInfo": "_:CreationInfo-AMOS",
+      "from": "SPDXRef:Package-python-sunsettracker-backend-234316097218f569",
+      "relationshipType": "hasDistributionArtifact",
+      "spdxId": "SPDXRef:Relationship-2d07b1809409f615d2e2",
+      "to": [
+        "SPDXRef:DistributionArtifact-6a973ae9157d9ea01fa8"
       ],
       "type": "Relationship"
     },
@@ -6776,6 +6776,16 @@
     },
     {
       "creationInfo": "_:CreationInfo-AMOS",
+      "from": "SPDXRef:Package-npm-amos-sunset-tracker-frontend-a5b28d0e927f73c2",
+      "relationshipType": "hasDistributionArtifact",
+      "spdxId": "SPDXRef:Relationship-abbb786d3d46801c5fbf",
+      "to": [
+        "SPDXRef:DistributionArtifact-6719e7a9d65178c12544"
+      ],
+      "type": "Relationship"
+    },
+    {
+      "creationInfo": "_:CreationInfo-AMOS",
       "from": "SPDXRef:Package-npm-marked-b0c0ac8e85d21941",
       "relationshipType": "hasDeclaredLicense",
       "spdxId": "SPDXRef:Relationship-abbfa6cdf1d127280f0b",
@@ -7705,6 +7715,16 @@
     },
     {
       "creationInfo": "_:CreationInfo-AMOS",
+      "from": "SPDXRef:DocumentRoot-Directory-SunsetTracker",
+      "relationshipType": "hasDistributionArtifact",
+      "spdxId": "SPDXRef:Relationship-c62d17add7403929607d",
+      "to": [
+        "SPDXRef:DistributionArtifact-50404747f24f1556340d"
+      ],
+      "type": "Relationship"
+    },
+    {
+      "creationInfo": "_:CreationInfo-AMOS",
       "from": "SPDXRef:Package-npm--types-d3-dsv-de4fb0e5653d0a4a",
       "relationshipType": "hasDeclaredLicense",
       "spdxId": "SPDXRef:Relationship-c632daffbacc5e5de4dc",
@@ -8105,16 +8125,6 @@
       "spdxId": "SPDXRef:Relationship-d0947b12b9f35036989f",
       "to": [
         "SPDXRef:LicenseExpression-e5dcffe836b6ec8a58e4"
-      ],
-      "type": "Relationship"
-    },
-    {
-      "creationInfo": "_:CreationInfo-AMOS",
-      "from": "SPDXRef:Package-npm-amos-sunset-tracker-frontend-a5b28d0e927f73c2",
-      "relationshipType": "hasDistributionArtifact",
-      "spdxId": "SPDXRef:Relationship-d0d92ce7276e70fec99f",
-      "to": [
-        "SPDXRef:DistributionArtifact-267d6aadf5ededa0486e"
       ],
       "type": "Relationship"
     },
@@ -9100,16 +9110,6 @@
     },
     {
       "creationInfo": "_:CreationInfo-AMOS",
-      "from": "SPDXRef:Package-python-sunsettracker-backend-234316097218f569",
-      "relationshipType": "hasDistributionArtifact",
-      "spdxId": "SPDXRef:Relationship-edc6513665e5372f43a9",
-      "to": [
-        "SPDXRef:DistributionArtifact-9ad3dcb6348abe2bb275"
-      ],
-      "type": "Relationship"
-    },
-    {
-      "creationInfo": "_:CreationInfo-AMOS",
       "from": "SPDXRef:Package-python-pyyaml-094cd8e59dfb9bfb",
       "relationshipType": "hasDistributionArtifact",
       "spdxId": "SPDXRef:Relationship-edd3ba1cb418596ee120",
@@ -9777,7 +9777,7 @@
       "name": "SunsetTracker",
       "namespaceMap": [
         {
-          "namespace": "https://spdx.org/spdxdocs/SunsetTracker-65d9e410f2ed1ee14a45aa4503fc204f6ab47b7f00e8a678528722b18c37e782#",
+          "namespace": "https://spdx.org/spdxdocs/SunsetTracker-230e405c48c0f36122f76e2584c949eeddcf02d36eaf4d3a7753f4dbc219d209#",
           "prefix": "SPDXRef",
           "type": "NamespaceMap"
         }
@@ -9789,7 +9789,7 @@
       "rootElement": [
         "SPDXRef:SBOM-1"
       ],
-      "spdxId": "https://spdx.org/spdxdocs/SunsetTracker-65d9e410f2ed1ee14a45aa4503fc204f6ab47b7f00e8a678528722b18c37e782#",
+      "spdxId": "https://spdx.org/spdxdocs/SunsetTracker-230e405c48c0f36122f76e2584c949eeddcf02d36eaf4d3a7753f4dbc219d209#",
       "type": "SpdxDocument"
     },
     {
@@ -10417,24 +10417,6 @@
         {
           "algorithm": "sha512",
           "hashValue": "ace2caef334609042182d3a91e8f38cd48c24d20e78073028974887adfec51da7da023aba2f718ab8b2e71fecb58b0fc966e4b4ed96598e7e11f26a2e2d11a7e",
-          "type": "Hash"
-        }
-      ]
-    },
-    {
-      "creationInfo": "_:CreationInfo-AMOS",
-      "name": "amos-sunset-tracker-frontend-0.1.0-source.tar",
-      "software_additionalPurpose": [
-        "archive",
-        "container"
-      ],
-      "software_fileKind": "file",
-      "spdxId": "SPDXRef:DistributionArtifact-267d6aadf5ededa0486e",
-      "type": "software_File",
-      "verifiedUsing": [
-        {
-          "algorithm": "sha512",
-          "hashValue": "2e9d5cea1a5e7a5ea43c76930ac8df8aea22d36fa20f47c77e5338ceeeacf616cccfbbc1831f9fe2c3aa678b3a4f8700ffd9f941fa6cd28355a633986f14567a",
           "type": "Hash"
         }
       ]
@@ -11179,6 +11161,24 @@
     },
     {
       "creationInfo": "_:CreationInfo-AMOS",
+      "name": "SunsetTracker-0.1.0-source.tar",
+      "software_additionalPurpose": [
+        "archive",
+        "container"
+      ],
+      "software_fileKind": "file",
+      "spdxId": "SPDXRef:DistributionArtifact-50404747f24f1556340d",
+      "type": "software_File",
+      "verifiedUsing": [
+        {
+          "algorithm": "sha512",
+          "hashValue": "233cc2c6dd6f94529611810996a9f98df8c892951bdf5563c04a563abb0ffcc14858ef5c353e3732289b90ac07061dfeb99a700736dc235128a2f8aba32da973",
+          "type": "Hash"
+        }
+      ]
+    },
+    {
+      "creationInfo": "_:CreationInfo-AMOS",
       "name": "trusted-types-2.0.7.tgz",
       "software_additionalPurpose": [
         "archive",
@@ -11323,6 +11323,24 @@
     },
     {
       "creationInfo": "_:CreationInfo-AMOS",
+      "name": "amos-sunset-tracker-frontend-0.1.0-source.tar",
+      "software_additionalPurpose": [
+        "archive",
+        "container"
+      ],
+      "software_fileKind": "file",
+      "spdxId": "SPDXRef:DistributionArtifact-6719e7a9d65178c12544",
+      "type": "software_File",
+      "verifiedUsing": [
+        {
+          "algorithm": "sha512",
+          "hashValue": "502813e994b6cc51567827b822dcd255a2aff1cfc44cf3fa286a5dd168f62e0cb5a1fbfd40584b7cb66f7f9d52b331ba464e76638ecae3ad83671e11fcf9893e",
+          "type": "Hash"
+        }
+      ]
+    },
+    {
+      "creationInfo": "_:CreationInfo-AMOS",
       "name": "tree_sitter_verilog-1.0.3-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
       "software_additionalPurpose": [
         "archive",
@@ -11335,6 +11353,24 @@
         {
           "algorithm": "sha512",
           "hashValue": "98971afcb01850a118c5fd401a94c8ab328e5c2e3f728f54afb0542ce229b662f672036336cbdf5558a269edd0141b37be4154a68e1e2b14f027a9bd2a835346",
+          "type": "Hash"
+        }
+      ]
+    },
+    {
+      "creationInfo": "_:CreationInfo-AMOS",
+      "name": "sunsettracker-backend-0.1.0-source.tar",
+      "software_additionalPurpose": [
+        "archive",
+        "container"
+      ],
+      "software_fileKind": "file",
+      "spdxId": "SPDXRef:DistributionArtifact-6a973ae9157d9ea01fa8",
+      "type": "software_File",
+      "verifiedUsing": [
+        {
+          "algorithm": "sha512",
+          "hashValue": "0c61f267a6743dc4659d2f82a9af5ec444852105a551d117fff652ac8f75051040f930c5501e8732d7622ff4fdafff5e4d39d7d7bf7088fd5006d8d98756d287",
           "type": "Hash"
         }
       ]
@@ -11701,24 +11737,6 @@
     },
     {
       "creationInfo": "_:CreationInfo-AMOS",
-      "name": "SunsetTracker-0.1.0-source.tar",
-      "software_additionalPurpose": [
-        "archive",
-        "container"
-      ],
-      "software_fileKind": "file",
-      "spdxId": "SPDXRef:DistributionArtifact-8272beefaafd5c43aa2c",
-      "type": "software_File",
-      "verifiedUsing": [
-        {
-          "algorithm": "sha512",
-          "hashValue": "65833ebd9eacc564728731cfa497a2447c700789a71ef708dbb48aa8f8bcb3c99cf87acb1dd0a53316d16cf196bbb661bd24460caa771961fd0bdf43ec05ad58",
-          "type": "Hash"
-        }
-      ]
-    },
-    {
-      "creationInfo": "_:CreationInfo-AMOS",
       "name": "mermaid-12.2.0.tgz",
       "software_additionalPurpose": [
         "archive",
@@ -12001,24 +12019,6 @@
         {
           "algorithm": "sha512",
           "hashValue": "61354b36f2d73ee2a2bab8f40b99c6ca41f1714a90e6a6bc2950ebc2376cbd0d8752dc6f50dc6621567fc2be218b7820b4a20da02862bccd5077f200e3027747",
-          "type": "Hash"
-        }
-      ]
-    },
-    {
-      "creationInfo": "_:CreationInfo-AMOS",
-      "name": "sunsettracker-backend-0.1.0-source.tar",
-      "software_additionalPurpose": [
-        "archive",
-        "container"
-      ],
-      "software_fileKind": "file",
-      "spdxId": "SPDXRef:DistributionArtifact-9ad3dcb6348abe2bb275",
-      "type": "software_File",
-      "verifiedUsing": [
-        {
-          "algorithm": "sha512",
-          "hashValue": "67d0a7858693a40c1230e7a0ef8101eacdb6417206f747dc25ea8b1e8cc8ceb6e4df24de788e433dbe1ea7059389db62c28df968979188173661b83ab86c6b80",
           "type": "Hash"
         }
       ]
@@ -27640,7 +27640,6 @@
         "SPDXRef:DistributionArtifact-23148bda09c976c79184",
         "SPDXRef:DistributionArtifact-2326ba163085fcd7d17c",
         "SPDXRef:DistributionArtifact-2379d51cbb1eba0c4155",
-        "SPDXRef:DistributionArtifact-267d6aadf5ededa0486e",
         "SPDXRef:DistributionArtifact-278ad4048ea560120074",
         "SPDXRef:DistributionArtifact-28c3db9af39f3709b63b",
         "SPDXRef:DistributionArtifact-29119f21af102428f475",
@@ -27682,6 +27681,7 @@
         "SPDXRef:DistributionArtifact-4dbe87912880e6a75998",
         "SPDXRef:DistributionArtifact-4fa02c8bfd5f29ef8fc6",
         "SPDXRef:DistributionArtifact-4fd05e3af07dcd86fa03",
+        "SPDXRef:DistributionArtifact-50404747f24f1556340d",
         "SPDXRef:DistributionArtifact-55519651f45707169ee4",
         "SPDXRef:DistributionArtifact-55c6e33dd51472f5e63b",
         "SPDXRef:DistributionArtifact-580383363d6032f4c5b4",
@@ -27690,7 +27690,9 @@
         "SPDXRef:DistributionArtifact-5bf0717ee5db7179ca83",
         "SPDXRef:DistributionArtifact-5e7ecb09deda2feaafa8",
         "SPDXRef:DistributionArtifact-64a6ee5589e94f08f244",
+        "SPDXRef:DistributionArtifact-6719e7a9d65178c12544",
         "SPDXRef:DistributionArtifact-697d4f171be50e4e7472",
+        "SPDXRef:DistributionArtifact-6a973ae9157d9ea01fa8",
         "SPDXRef:DistributionArtifact-6b5b28edfb78c54bebe5",
         "SPDXRef:DistributionArtifact-6b70c0c7658a65d3305d",
         "SPDXRef:DistributionArtifact-6d11676e81fcff68631b",
@@ -27711,7 +27713,6 @@
         "SPDXRef:DistributionArtifact-7d9ada34a179a5e6a91f",
         "SPDXRef:DistributionArtifact-7fd5e41756f8ed025e4c",
         "SPDXRef:DistributionArtifact-8042962e4478a90922a7",
-        "SPDXRef:DistributionArtifact-8272beefaafd5c43aa2c",
         "SPDXRef:DistributionArtifact-84616962f70ca746157d",
         "SPDXRef:DistributionArtifact-856e8b14b41179f43122",
         "SPDXRef:DistributionArtifact-858b79d6734570af41bc",
@@ -27728,7 +27729,6 @@
         "SPDXRef:DistributionArtifact-975de43257eb96137073",
         "SPDXRef:DistributionArtifact-9905c90ab796bfa1d190",
         "SPDXRef:DistributionArtifact-9a7fe9a8f787516501c5",
-        "SPDXRef:DistributionArtifact-9ad3dcb6348abe2bb275",
         "SPDXRef:DistributionArtifact-9b312b4cdccf83f45422",
         "SPDXRef:DistributionArtifact-9b59d4e807da0ea29486",
         "SPDXRef:DistributionArtifact-a100fede9320a1eb7c38",
@@ -28106,7 +28106,6 @@
         "SPDXRef:Relationship-24776fcc86d7be40f855",
         "SPDXRef:Relationship-24d14fcc42b694fa9f53",
         "SPDXRef:Relationship-25197b6c090b169cf891",
-        "SPDXRef:Relationship-254696d21eb32eb655a7",
         "SPDXRef:Relationship-2564ac3b951e53f6d352",
         "SPDXRef:Relationship-259c692cee0fcde8c5e2",
         "SPDXRef:Relationship-27377d197aba490f674f",
@@ -28126,6 +28125,7 @@
         "SPDXRef:Relationship-2c9060d79d2f2ae91f22",
         "SPDXRef:Relationship-2c92191cd80c2547b177",
         "SPDXRef:Relationship-2cf0ad72e1fcada33749",
+        "SPDXRef:Relationship-2d07b1809409f615d2e2",
         "SPDXRef:Relationship-2d379599de828563b553",
         "SPDXRef:Relationship-2db3457b76f1f7418d9a",
         "SPDXRef:Relationship-2dd1bb33fca2c5e20d32",
@@ -28536,6 +28536,7 @@
         "SPDXRef:Relationship-aab07d998bcb0c7bdb74",
         "SPDXRef:Relationship-ab2b77af567ca42ba111",
         "SPDXRef:Relationship-ab5e9fef26ac673c44be",
+        "SPDXRef:Relationship-abbb786d3d46801c5fbf",
         "SPDXRef:Relationship-abbfa6cdf1d127280f0b",
         "SPDXRef:Relationship-abdae411b20f9d8670fc",
         "SPDXRef:Relationship-abfc77279e64aa5fb406",
@@ -28626,6 +28627,7 @@
         "SPDXRef:Relationship-c4a022d5cef2e657ef5c",
         "SPDXRef:Relationship-c4b509f518490ce07ad9",
         "SPDXRef:Relationship-c54d20211f2471e8aa09",
+        "SPDXRef:Relationship-c62d17add7403929607d",
         "SPDXRef:Relationship-c632daffbacc5e5de4dc",
         "SPDXRef:Relationship-c6c308546422b73bcd43",
         "SPDXRef:Relationship-c6d8c0214ce23ce68eb6",
@@ -28665,7 +28667,6 @@
         "SPDXRef:Relationship-cfd83f473a177581c13f",
         "SPDXRef:Relationship-cff481e10639e49564e8",
         "SPDXRef:Relationship-d0947b12b9f35036989f",
-        "SPDXRef:Relationship-d0d92ce7276e70fec99f",
         "SPDXRef:Relationship-d10546a8817adcf4ef0d",
         "SPDXRef:Relationship-d112b01cf7e128f5c977",
         "SPDXRef:Relationship-d118aaeb3cc926290cd4",
@@ -28761,7 +28762,6 @@
         "SPDXRef:Relationship-ed3edda9054c69ecb557",
         "SPDXRef:Relationship-ed7b708b3310b1905071",
         "SPDXRef:Relationship-ed81716d5a9fe2082d0b",
-        "SPDXRef:Relationship-edc6513665e5372f43a9",
         "SPDXRef:Relationship-edd3ba1cb418596ee120",
         "SPDXRef:Relationship-edde9a89264c2d5b99cd",
         "SPDXRef:Relationship-eecce637b5957d814874",
