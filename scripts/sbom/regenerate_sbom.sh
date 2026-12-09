@@ -66,12 +66,8 @@ uv tool run --from 'ntia-conformance-checker==6.0.0' sbomcheck -s spdx3 -c bsi "
 python3 scripts/sbom/check_licenses.py "$OUT/sbom.spdx.json"
 if [[ "$MODE" == check ]]; then
   python3 scripts/sbom/compare_sbom.py sbom.spdx.json "$OUT/sbom.spdx.json"
-  if [[ -f Deliverables/sprint-06/sbom.spdx.json ]]; then
-    python3 scripts/sbom/compare_sbom.py Deliverables/sprint-06/sbom.spdx.json "$OUT/sbom.spdx.json"
-  fi
   diff -u frontend/public/legal/THIRD_PARTY_NOTICES.md "$OUT/THIRD_PARTY_NOTICES.md"
 else
   cp "$OUT/sbom.spdx.json" sbom.spdx.json
-  if [[ -d Deliverables/sprint-06 ]]; then cp "$OUT/sbom.spdx.json" Deliverables/sprint-06/sbom.spdx.json; fi
   cp "$OUT/THIRD_PARTY_NOTICES.md" frontend/public/legal/THIRD_PARTY_NOTICES.md
 fi

@@ -7,7 +7,7 @@ export interface Repository {
   defaultBranch: string
   branches?: string[]
   description?: string
-  url: string
+  url?: string
 }
 
 export interface DiffFile {

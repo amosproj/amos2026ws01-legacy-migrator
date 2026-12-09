@@ -149,10 +149,7 @@ async def chat(request: ChatRequest) -> StreamingResponse:
             identity: SnapshotIdentity | None = app.state.graph_identity
             evidence: list[SourceFragment] = []
             if identity is not None and fetcher is not None:
-                legacy_step = request.conversation_id or ""
-                step = request.step_id or (
-                    legacy_step if legacy_step.startswith("step-") else "step-06"
-                )
+                step = request.step_id or "step-06"
                 evidence = await run_in_threadpool(
                     resolve_question_fragments, request.query, step, identity, fetcher
                 )

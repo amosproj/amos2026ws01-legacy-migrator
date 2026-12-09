@@ -106,13 +106,19 @@ The local umbrella repository must have its selected component submodules initia
 | `source` | HTTPS URL or local umbrella repository path |
 | `workspace` | Checkout cache, default `.cache/reference` |
 | `public_url` | Base URL used for revision-pinned source links |
-| `include`, `exclude` | File selection rules |
-| `max_file_size_kb` | Maximum loaded file size |
+| `include` | File extensions (for example `.java`) and supported exact filenames (for example `Dockerfile`) |
+| `exclude` | Repository-relative glob patterns with `/` separators. `**` crosses directories. Exclusions take precedence over includes. |
+| `max_file_size_kb` | Maximum loaded file size, default 1024 KiB |
 
 Each component is checked out at the commit pinned by the selected stage.
 Components are processed sequentially; selecting all components does not enable
 parallel downloads. Relative configuration paths are resolved from the current
 working directory.
+
+The checkout cache is tied to its source. Use a separate workspace when switching
+sources. The loader checks that component checkouts are clean and match their
+pinned commits. It skips symlinks and paths outside the component, and reads
+source files without building or running them.
 
 CLI overrides:
 
@@ -226,6 +232,19 @@ log. There is no `cluster.log`. Extraction and handoff failures retain partial
 outputs and report their location. Use `--verbose` for a terminal traceback. If HTML
 export fails, any already-generated JSON remains available.
 
+### Source export
+
+`sources.jsonl` and the optional `--out` export contain the same records, one
+JSON object per loaded file, sorted by component repository and path. The
+[source file contract](../shared_contracts/source_file.py) defines the camelCase
+fields, including the component `repoId`, stage, full `commitSha`, relative
+`path`, language, and revision-pinned `githubUrl`. Each record includes the
+raw byte size and SHA-256 hash, plus the decoded text and its encoding
+(UTF-8 or Latin-1 fallback).
+
+The loader reports skip counts by reason, including file filters, size limits,
+binary content, symlinks and read errors.
+
 ## Canonical handoff
 
 The relationship adapter preserves develop's canonical handoff behavior in
@@ -266,41 +285,6 @@ repository membership. Fixing it requires a separate output-contract change.
 
 ## Tests
 
-From `backend/code-ingestion-pipeline/`:
-
-```bash
-uv run --locked --project .. pytest tests -q
-```
-
-From `backend/`, run API tests separately:
-
-```bash
-uv run --locked pytest tests -q
-uv run --locked ruff check .
-uv run --locked ruff format --check .
-uv run --locked ty check
-```
-
-Tests use temporary local Git repositories and need no GitHub connection. They
-cover the loader, pipeline, Graphify adapters, and canonical handoff, including
-real Graphify extraction. Tests never build or execute downloaded reference
-source code. Windows/macOS execution remains unverified.
-
-The CLI and pipeline unit tests run without a live Neo4j connection. The
-persistence integration tests use a separate disposable Neo4j instance. Start
-one from the repository root.
-
-```bash
-docker run --rm -d --name amos-neo4j-persistence-test \
-  -p 127.0.0.1:17687:7687 --tmpfs /data \
-  -e NEO4J_AUTH=neo4j/test-only-password neo4j:2026.10.2
-```
-
-Once it is ready, run from `backend/code-ingestion-pipeline/` in Bash.
-
-```bash
-NEO4J_TEST_URI=bolt://localhost:17687 uv run --locked --project .. pytest tests -q
-```
-
-In PowerShell, set `$env:NEO4J_TEST_URI` before invoking pytest. Stop the test
-server with `docker stop amos-neo4j-persistence-test` when done.
+See the [testing guide](../../Documentation/development/testing.md) for backend
+and ingestion test commands, including optional runs against a local reference
+checkout and a disposable Neo4j instance. 

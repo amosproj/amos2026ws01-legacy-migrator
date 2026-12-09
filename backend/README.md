@@ -30,83 +30,38 @@ inside the stream.
 
 ## Setup and start
 
-See the [development setup](../SETUP.md#development-setup) for prerequisites.
+See the [development setup](../SETUP.md#development-setup) for prerequisites and
+the commands to start the API and frontend from source.
 For the demo with prebuilt images, follow the [tester setup](../SETUP.md).
-
-- Linux: `./run.sh` starts Ollama if needed and runs the backend in this terminal.
-  It can open the frontend in a separate terminal.
-- Windows: `.\run.ps1` opens Ollama, the backend, and the frontend in Windows Terminal.
-
-Both developer launchers expect the configured Ollama model to be installed.
-`uv run uvicorn app.main:app` starts just the API and uses the mock provider
-when no LLM is configured.
 
 ## Tests and CI checks
 
-The GitHub Actions workflow (`.github/workflows/backend-tests.yml`) runs
-automatically on pull requests and pushes to `main` and `develop` when files in
-`backend/` or the workflow file change. It checks formatting, linting, types,
-both unit test suites, bytecode compilation, and API startup.
-
-Run the same checks from `backend/`:
+Run the unified backend test suite (covering both `tests/` and `code-ingestion-pipeline/tests/`) and static checks from `backend/`:
 
 ```bash
 cd backend
 uv sync --locked
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
-uv run pytest tests -v
-uv run --directory code-ingestion-pipeline --project .. pytest tests -v
-uv run python -m compileall -q app shared_contracts code-ingestion-pipeline/src
-uv run python -c "
-from fastapi.testclient import TestClient
-from app.main import app
-with TestClient(app) as client:
-    r = client.get('/api/health')
-    assert r.status_code == 200, r.text
-"
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked ty check
+uv run --locked pytest -ra
 ```
 
-The symbol-query tests use the Catalog exports in `tests/fixtures/` from PR #125.
-To run the same checks against a fresh export of the full `step-06` stage, point
-`REFERENCE_SOURCE` at your local reference checkout with its submodules initialized.
-The test writes its checkout and exports to pytest's temporary directory.
+Verify Catalog citations end-to-end against a disposable Neo4j container (Docker only; no private reference checkout, GitHub credentials, or Ollama required):
 
 ```bash
-REFERENCE_SOURCE=/path/to/legacy-example-stages uv run --locked pytest tests/test_symbol_query.py -q
+uv run --locked python scripts/verify_catalog_neo4j.py
 ```
 
-### Compare Catalog queries with Neo4j
+See the [testing guide](../Documentation/development/testing.md) for all suite commands, CI startup checks, skip prerequisites, and opt-in fresh-ingestion tests against `REFERENCE_SOURCE`.
 
-Run this opt-in test on a local test merge with #94. Sync the merged lockfile
-with `uv sync --locked` and start a disposable Neo4j instance with the ingestion
-login described in the [pipeline guide](code-ingestion-pipeline/README.md#neo4j-connection).
-From `backend/` in Bash, point the test at that database and your local reference
-checkout.
-
-```bash
-REFERENCE_SOURCE=/path/to/legacy-example-stages \
-  NEO4J_QUERY_TEST_URI=bolt://127.0.0.1:17687 \
-  uv run --locked pytest tests/test_symbol_query.py -k matches_neo4j -q
-```
-
-The test runs the full `step-06` ingestion into the test database, reads the
-`snapshotId` from that run, and compares the typed Catalog result from Neo4j
-with the JSONL result. It also checks that every returned span resolves against
-`sources.jsonl` from the same run.
-
-Backend callers pass a reader for the selected snapshot to
-`app.symbol_query.query_snapshot_symbols`. Use the migration step associated
-with that run, the exact `snapshotId` from `snapshot-identity.json` and the repo
-ID (for example `legacy-example-catalog-service`). The #94 reader supplies the
-entities via `load_snapshot(snapshot_id).all_entities.values()`.
+Backend callers pass a reader for the selected snapshot to `app.symbol_query.query_snapshot_symbols` using the migration step, the `snapshotId` from `snapshot-identity.json`, and the repository ID (for example `legacy-example-catalog-service`), supplying entities via `load_snapshot(snapshot_id).all_entities.values()`.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated origins allowed to call this API (the separately hosted frontend) |
+| `CORS_ORIGINS` | `localhost` and `127.0.0.1` on HTTP ports `3000` and `5173` | Comma-separated origins allowed to call the API directly |
 | `LLM_BASE_URL` | *(unset → mock)* | Base URL of an OpenAI-compatible endpoint, e.g. `http://127.0.0.1:11434/v1` for a local Ollama server |
 | `LLM_NAME` | *(unset → mock)* | Model name to request, e.g. `qwen3.5:2b` |
 | `LLM_API_KEY` | *(empty)* | API key for external providers; may stay empty for local servers |
@@ -115,11 +70,20 @@ entities via `load_snapshot(snapshot_id).all_entities.values()`.
 | `SOURCE_LOAD_RESULT` | *(unset)* | Path to the `sources.jsonl` from an ingestion run, loaded at API startup |
 | `GRAPH_RUN_DIR` | *(unset)* | Imported ingestion run containing `snapshot-identity.json` and `sources.jsonl`. Enables chat evidence and takes precedence over `SOURCE_LOAD_RESULT`. |
 
-Example — run against a local Ollama server (thinking disabled for speed):
+For the API started from source, set model variables in the current terminal.
+Use the root `.env` file for the development Compose stack. To test against
+Ollama, start it first and install the model with `ollama pull qwen3.5:2b`.
+From `backend/`:
 
 ```bash
 LLM_BASE_URL=http://127.0.0.1:11434/v1 LLM_NAME=qwen3.5:2b \
-  LLM_EXTRA_BODY='{"think": false}' ./run.sh
+  uv run --locked uvicorn app.main:app --reload
+```
+
+```powershell
+$env:LLM_BASE_URL = 'http://127.0.0.1:11434/v1'
+$env:LLM_NAME = 'qwen3.5:2b'
+uv run --locked uvicorn app.main:app --reload
 ```
 
 ## Structure
@@ -192,35 +156,9 @@ Changing the commit to another valid SHA returns HTTP 404 with the
 
 ## Catalog chat demo with Neo4j
 
-From the repo root, start Neo4j and run the pipeline with the local reference
-source configured. The ingest command prints the run folder.
-
-```bash
-docker compose up -d neo4j
-(cd backend/code-ingestion-pipeline && uv run --project .. ingest --stage step-06)
-```
-
-Set `GRAPH_RUN_DIR` to that run folder and start the app with the tested local
-Ollama model:
-
-```bash
-export GRAPH_RUN_DIR="$(realpath 'backend/code-ingestion-pipeline/.cache/ingestion/<run-id>')"
-LLM_NAME=qwen3.5:2b LLM_EXTRA_BODY='{"reasoning_effort":"none","think":false,"temperature":0}' \
-  ./backend/run.sh
-```
-
-Alternatively, build and start the containers with the same run mounted
-read-only. Configure a model URL reachable from the backend container as
-described in [the container guide](../Documentation/containers.md).
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.graph.yml up --build
-```
-
-Choose `step-06` and ask **Where are the Product and Category endpoints
-implemented in the Catalog service?** Both excerpts go into the model request
-and appear below the answer with links to `ProductResource.java:28` and
-`CategoryResource.java:17` at the imported commit.
+Use the [root tester launcher](../SETUP.md#3-start-from-the-sunsettracker-repo-root)
+to import the graph and ask the Catalog demo question. Both excerpts go into the
+model request and appear below the answer with links to the imported commit.
 
 This lookup covers named Catalog symbols and route questions for the configured
 run. A missing stage, missing hit or mismatched revision produces a visible

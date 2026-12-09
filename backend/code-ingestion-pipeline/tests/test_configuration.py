@@ -32,7 +32,7 @@ def test_valid_config_loads(reference):
 
 
 def test_real_project_config_loads():
-    config = load_config("config/reference-source.yaml")
+    config = load_config(Path(__file__).parents[1] / "config/reference-source.yaml")
 
     assert config.source == "https://github.com/legacy-modernization-example/legacy-example-stages"
     assert config.components == []

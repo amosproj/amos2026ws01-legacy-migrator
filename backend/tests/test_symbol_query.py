@@ -7,7 +7,6 @@ to also run the checks against a fresh export of all components in the stage.
 import json
 import os
 from collections.abc import Iterable
-from importlib import import_module
 from pathlib import Path
 
 import pytest
@@ -19,6 +18,7 @@ from app.symbol_query import (
     query_component_symbols,
     query_snapshot_symbols,
 )
+from migration_assistant import api
 from migration_assistant.bootstrap.cli import main as ingest
 from migration_assistant.domain.reference_source import load_config
 from shared_contracts.records import (
@@ -187,7 +187,6 @@ def test_json_uses_the_camel_case_contract(result: SymbolQueryResult) -> None:
 )
 def test_catalog_query_matches_neo4j(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # The public reader is supplied by #94.
-    api = import_module("migration_assistant.api")
     monkeypatch.setenv("NEO4J_URI", os.environ["NEO4J_QUERY_TEST_URI"])
     entities, sources = _export_step_06(os.environ["REFERENCE_SOURCE"], tmp_path)
     identity = json.loads(entities.with_name("snapshot-identity.json").read_text(encoding="utf-8"))
