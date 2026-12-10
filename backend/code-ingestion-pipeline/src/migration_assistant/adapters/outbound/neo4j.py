@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from hashlib import sha256
-from typing import Any, LiteralString, cast
+from typing import Any, LiteralString
 
 from neo4j import Driver, ManagedTransaction
 
+from migration_assistant.adapters.outbound.neo4j_store import (
+    EdgeModel,
+    Neo4jGraphStore,
+    NodeModel,
+    UniqueConstraint,
+)
 from migration_assistant.application.graph_context import build_graph_context
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from migration_assistant.domain.sources import SourceFile
@@ -31,32 +36,55 @@ _FACT_TYPES: dict[LiteralString, type[EntityFact]] = {
     "UnresolvedSymbolObservation": UnresolvedSymbolObservationFact,
 }
 
-_CONTEXT_CONSTRAINTS: tuple[LiteralString, ...] = (
-    "CREATE CONSTRAINT project_identity IF NOT EXISTS "
-    "FOR (n:Project) REQUIRE n.project_id IS UNIQUE",
-    "CREATE CONSTRAINT stage_identity IF NOT EXISTS FOR (n:Stage) REQUIRE n.stage_key IS UNIQUE",
-    "CREATE CONSTRAINT snapshot_identity IF NOT EXISTS "
-    "FOR (n:Snapshot) REQUIRE n.snapshot_id IS UNIQUE",
-    "CREATE CONSTRAINT extraction_run_identity IF NOT EXISTS "
-    "FOR (n:ExtractionRun) REQUIRE n.run_id IS UNIQUE",
-    "CREATE CONSTRAINT component_identity IF NOT EXISTS "
-    "FOR (n:Component) REQUIRE n.repo_id IS UNIQUE",
-    "CREATE CONSTRAINT component_state_identity IF NOT EXISTS "
-    "FOR (n:ComponentState) REQUIRE (n.snapshot_id, n.repo_id) IS UNIQUE",
-    "CREATE CONSTRAINT code_graph_identity IF NOT EXISTS "
-    "FOR (n:CodeGraph) REQUIRE (n.snapshot_id, n.repo_id) IS UNIQUE",
-    "CREATE CONSTRAINT file_identity IF NOT EXISTS "
-    "FOR (n:File) REQUIRE (n.snapshot_id, n.file_id) IS UNIQUE",
-    "CREATE CONSTRAINT commit_identity IF NOT EXISTS "
-    "FOR (n:Commit) REQUIRE (n.repo_id, n.commit_sha) IS UNIQUE",
-    "CREATE CONSTRAINT evidence_identity IF NOT EXISTS "
-    "FOR (n:Evidence) REQUIRE n.evidence_id IS UNIQUE",
+# Declarative graph schema (labels, identity keys, edges, and uniqueness constraints).
+OBSERVATION = NodeModel("Observation", ("snapshot_id", "observation_id"))
+PROJECT = NodeModel("Project", ("project_id",))
+STAGE = NodeModel("Stage", ("stage_key",))
+SNAPSHOT = NodeModel("Snapshot", ("snapshot_id",))
+EXTRACTION_RUN = NodeModel("ExtractionRun", ("run_id",))
+COMPONENT = NodeModel("Component", ("repo_id",))
+COMPONENT_STATE = NodeModel("ComponentState", ("snapshot_id", "repo_id"))
+CODE_GRAPH = NodeModel("CodeGraph", ("snapshot_id", "repo_id"))
+FILE = NodeModel("File", ("snapshot_id", "file_id"))
+COMMIT = NodeModel("Commit", ("repo_id", "commit_sha"))
+EVIDENCE = NodeModel("Evidence", ("evidence_id",))
+
+RECORDED_BY = EdgeModel("RECORDED_BY", SNAPSHOT, EXTRACTION_RUN, ("snapshot_id",))
+HAS_SNAPSHOT = EdgeModel("HAS_SNAPSHOT", PROJECT, SNAPSHOT, ("snapshot_id",))
+SELECTS_SNAPSHOT = EdgeModel("SELECTS_SNAPSHOT", STAGE, SNAPSHOT, ("snapshot_id",))
+HAS_STAGE = EdgeModel("HAS_STAGE", PROJECT, STAGE)
+HAS_COMPONENT = EdgeModel("HAS_COMPONENT", SNAPSHOT, COMPONENT_STATE, ("snapshot_id",))
+OF_COMPONENT = EdgeModel("OF_COMPONENT", COMPONENT_STATE, COMPONENT, ("snapshot_id",))
+COMPONENT_AT_COMMIT = EdgeModel("AT_COMMIT", COMPONENT_STATE, COMMIT, ("snapshot_id",))
+HAS_CODE_GRAPH = EdgeModel("HAS_CODE_GRAPH", COMPONENT_STATE, CODE_GRAPH, ("snapshot_id",))
+HAS_FILE = EdgeModel("HAS_FILE", CODE_GRAPH, FILE, ("snapshot_id",))
+FILE_AT_COMMIT = EdgeModel("AT_COMMIT", FILE, COMMIT, ("snapshot_id",))
+SNAPSHOT_HAS_EVIDENCE = EdgeModel("HAS_EVIDENCE", SNAPSHOT, EVIDENCE, ("snapshot_id",))
+FILE_HAS_EVIDENCE = EdgeModel("HAS_EVIDENCE", FILE, EVIDENCE, ("snapshot_id",))
+COMPONENT_HAS_EVIDENCE = EdgeModel("HAS_EVIDENCE", COMPONENT_STATE, EVIDENCE, ("snapshot_id",))
+EVIDENCES_OBSERVATION = EdgeModel("EVIDENCES", EVIDENCE, OBSERVATION, ("snapshot_id",))
+
+_OBSERVATION_CONSTRAINT = UniqueConstraint(
+    "observation_identity", "Observation", ("snapshot_id", "observation_id")
+)
+_CONTEXT_CONSTRAINTS: tuple[UniqueConstraint, ...] = (
+    UniqueConstraint("project_identity", "Project", ("project_id",)),
+    UniqueConstraint("stage_identity", "Stage", ("stage_key",)),
+    UniqueConstraint("snapshot_identity", "Snapshot", ("snapshot_id",)),
+    UniqueConstraint("extraction_run_identity", "ExtractionRun", ("run_id",)),
+    UniqueConstraint("component_identity", "Component", ("repo_id",)),
+    UniqueConstraint("component_state_identity", "ComponentState", ("snapshot_id", "repo_id")),
+    UniqueConstraint("code_graph_identity", "CodeGraph", ("snapshot_id", "repo_id")),
+    UniqueConstraint("file_identity", "File", ("snapshot_id", "file_id")),
+    UniqueConstraint("commit_identity", "Commit", ("repo_id", "commit_sha")),
+    UniqueConstraint("evidence_identity", "Evidence", ("evidence_id",)),
 )
 
 
 class Neo4jPersistenceWriter:
     def __init__(self, driver: Driver) -> None:
         self.driver = driver
+        self._store = Neo4jGraphStore(driver)
 
     def persist_handoff(
         self,
@@ -133,26 +161,10 @@ class Neo4jPersistenceWriter:
                 f"handoff snapshot {handoff.snapshot_id}"
             )
 
-        self.driver.execute_query(
-            "CREATE CONSTRAINT observation_identity IF NOT EXISTS "
-            "FOR (n:Observation) REQUIRE (n.snapshot_id, n.observation_id) IS UNIQUE",
-            database_="neo4j",
+        self._store.ensure_constraints((_OBSERVATION_CONSTRAINT, *_CONTEXT_CONSTRAINTS))
+        self._store.ensure_relationship_record_constraints(
+            row["relationship_type"] for row in relationships
         )
-        for relationship_type in {row["relationship_type"] for row in relationships}:
-            # Preserve literal backslashes through Cypher's Unicode-escape preprocessing.
-            escaped_type = relationship_type.replace("\\", r"\u005C").replace("`", "``")
-            # Constraint types require a quoted identifier; names and data remain parameters.
-            query = cast(
-                LiteralString,
-                "CREATE CONSTRAINT $name IF NOT EXISTS "
-                f"FOR ()-[r:`{escaped_type}`]-() REQUIRE r.record_id IS UNIQUE",
-            )
-            self.driver.execute_query(
-                query,
-                name=f"relationship_record_id_{sha256(relationship_type.encode()).hexdigest()}",
-                database_="neo4j",
-            )
-        self._ensure_context_constraints()
 
         context_payload = _prepare_context_payload(resolved_context)
         with self.driver.session(database="neo4j") as session:
@@ -166,7 +178,7 @@ class Neo4jPersistenceWriter:
 
     def persist_context(self, context: GraphContext) -> None:
         """Idempotently write or associate extended context without deleting existing code facts."""
-        self._ensure_context_constraints()
+        self._store.ensure_constraints(_CONTEXT_CONSTRAINTS)
         context_payload = _prepare_context_payload(context)
         with self.driver.session(database="neo4j") as session:
             session.execute_write(self._merge_context_tx, context_payload)
@@ -223,10 +235,6 @@ class Neo4jPersistenceWriter:
         self.persist_context(context)
         return context
 
-    def _ensure_context_constraints(self) -> None:
-        for statement in _CONTEXT_CONSTRAINTS:
-            self.driver.execute_query(statement, database_="neo4j")
-
     @staticmethod
     def _replace_snapshot(
         tx: ManagedTransaction,
@@ -235,56 +243,276 @@ class Neo4jPersistenceWriter:
         relationships: list[dict[str, Any]],
         context_payload: dict[str, Any],
     ) -> None:
-        Neo4jPersistenceWriter._delete_snapshot_context(tx, snapshot_id)
-        tx.run(
-            "MATCH (:Observation {snapshot_id: $snapshot_id})-[r]->"
-            "(:Observation {snapshot_id: $snapshot_id}) "
-            "WHERE r.snapshot_id = $snapshot_id DELETE r",
-            snapshot_id=snapshot_id,
-        ).consume()
-        tx.run(
-            "MATCH (n:Observation {snapshot_id: $snapshot_id}) DETACH DELETE n",
-            snapshot_id=snapshot_id,
-        ).consume()
+        Neo4jGraphStore.delete_snapshot_context(tx, snapshot_id)
+        Neo4jGraphStore.delete_snapshot_observations(tx, snapshot_id)
         for label, entities in grouped.items():
-            if entities:
-                tx.run(
-                    f"UNWIND $entities AS entity CREATE (n:Observation:{label}) SET n = entity",
-                    entities=entities,
-                ).consume()
+            Neo4jGraphStore.create_labeled_nodes(tx, "Observation", label, entities)
+        Neo4jGraphStore.create_dynamic_relationships(tx, "Observation", snapshot_id, relationships)
+        Neo4jPersistenceWriter._merge_context_tx(tx, context_payload)
 
-        if relationships:
-            missing = tx.run(
-                "UNWIND $relationships AS relationship "
-                "OPTIONAL MATCH (source:Observation {snapshot_id: $snapshot_id, "
-                "observation_id: relationship.source_observation_id}) "
-                "OPTIONAL MATCH (target:Observation {snapshot_id: $snapshot_id, "
-                "observation_id: relationship.target_observation_id}) "
-                "WITH relationship, source, target WHERE source IS NULL OR target IS NULL "
-                "RETURN relationship.properties.record_id AS record_id, "
-                "relationship.source_observation_id AS source_id, "
-                "relationship.target_observation_id AS target_id, "
-                "source IS NULL AS source_missing LIMIT 1",
-                snapshot_id=snapshot_id,
-                relationships=relationships,
-            ).single()
-            if missing is not None:
-                role = "source" if missing["source_missing"] else "target"
-                raise ValueError(
-                    f"Relationship {missing['record_id']} missing {role} observation "
-                    f"{missing[f'{role}_id']} in snapshot {snapshot_id}"
+    @staticmethod
+    def _merge_context_tx(tx: ManagedTransaction, payload: dict[str, Any]) -> None:
+        snapshot_id: str = payload["snapshot_id"]
+        run_id: str = payload["run_id"]
+        store = Neo4jGraphStore
+
+        store.merge_node(
+            tx,
+            SNAPSHOT,
+            key_values={"snapshot_id": snapshot_id},
+            props=payload["snapshot_props"],
+            replace_props=True,
+        )
+
+        placeholder_run_id = f"snapshot-run:{snapshot_id}"
+        if run_id != placeholder_run_id:
+            store.cleanup_placeholder_run(tx, snapshot_id, placeholder_run_id)
+
+        store.merge_node(
+            tx,
+            EXTRACTION_RUN,
+            key_values={"run_id": run_id},
+            props=payload["run_props"],
+            replace_props=True,
+        )
+        store.merge_edge(
+            tx,
+            RECORDED_BY,
+            source_values={"snapshot_id": snapshot_id},
+            target_values={"run_id": run_id},
+            edge_values={"snapshot_id": snapshot_id},
+            props={"run_id": run_id},
+        )
+
+        if (project := payload["project"]) is not None:
+            store.merge_node(
+                tx,
+                PROJECT,
+                key_values={"project_id": project["project_id"]},
+                props=project["props"],
+                replace_props=False,
+            )
+            store.merge_edge(
+                tx,
+                HAS_SNAPSHOT,
+                source_values={"project_id": project["project_id"]},
+                target_values={"snapshot_id": snapshot_id},
+                edge_values={"snapshot_id": snapshot_id},
+                props={"project_id": project["project_id"]},
+            )
+
+        if (stage := payload["stage"]) is not None:
+            store.merge_node(
+                tx,
+                STAGE,
+                key_values={"stage_key": stage["stage_key"]},
+                props=stage["props"],
+                replace_props=False,
+            )
+            store.merge_edge(
+                tx,
+                SELECTS_SNAPSHOT,
+                source_values={"stage_key": stage["stage_key"]},
+                target_values={"snapshot_id": snapshot_id},
+                edge_values={"snapshot_id": snapshot_id},
+                props=stage["edge_props"],
+            )
+            if project is not None:
+                store.merge_edge(
+                    tx,
+                    HAS_STAGE,
+                    source_values={"project_id": project["project_id"]},
+                    target_values={"stage_key": stage["stage_key"]},
                 )
-            tx.run(
-                "UNWIND $relationships AS relationship "
-                "MATCH (source:Observation {snapshot_id: $snapshot_id, "
-                "observation_id: relationship.source_observation_id}), "
-                "(target:Observation {snapshot_id: $snapshot_id, "
-                "observation_id: relationship.target_observation_id}) "
-                "CREATE (source)-[r:$(relationship.relationship_type)]->(target) "
-                "SET r = relationship.properties",
-                snapshot_id=snapshot_id,
-                relationships=relationships,
-            ).consume()
+
+        if components := payload["components"]:
+            store.merge_nodes(
+                tx, COMPONENT, components, props_field="component_props", replace_props=False
+            )
+            store.merge_nodes(
+                tx,
+                COMPONENT_STATE,
+                components,
+                fixed_keys={"snapshot_id": snapshot_id},
+                props_field="state_props",
+                replace_props=True,
+            )
+            store.merge_edges(
+                tx,
+                HAS_COMPONENT,
+                components,
+                fixed_source={"snapshot_id": snapshot_id},
+                fixed_target={"snapshot_id": snapshot_id},
+                fixed_edge={"snapshot_id": snapshot_id},
+                props_from_row={"repo_id": "repo_id"},
+            )
+            store.merge_edges(
+                tx,
+                OF_COMPONENT,
+                components,
+                fixed_source={"snapshot_id": snapshot_id},
+                fixed_edge={"snapshot_id": snapshot_id},
+                props_from_row={"repo_id": "repo_id"},
+            )
+            commits = [row for row in components if row["commit_sha"] is not None]
+            if commits:
+                store.merge_nodes(
+                    tx, COMMIT, commits, props_field="commit_props", replace_props=False
+                )
+                store.merge_edges(
+                    tx,
+                    COMPONENT_AT_COMMIT,
+                    commits,
+                    fixed_source={"snapshot_id": snapshot_id},
+                    fixed_edge={"snapshot_id": snapshot_id},
+                    props_from_row={"repo_id": "repo_id", "commit_sha": "commit_sha"},
+                )
+
+        if code_graphs := payload["code_graphs"]:
+            store.merge_nodes(
+                tx,
+                CODE_GRAPH,
+                code_graphs,
+                fixed_keys={"snapshot_id": snapshot_id},
+                replace_props=True,
+            )
+            store.merge_edges(
+                tx,
+                HAS_CODE_GRAPH,
+                code_graphs,
+                fixed_source={"snapshot_id": snapshot_id},
+                fixed_target={"snapshot_id": snapshot_id},
+                fixed_edge={"snapshot_id": snapshot_id},
+                props_from_row={"repo_id": "repo_id"},
+            )
+            store.link_code_graph_members(
+                tx,
+                snapshot_id,
+                [row for row in code_graphs if row["member_observation_ids"]],
+            )
+
+        if files := payload["files"]:
+            store.merge_nodes(
+                tx,
+                FILE,
+                files,
+                fixed_keys={"snapshot_id": snapshot_id},
+                replace_props=True,
+            )
+            store.merge_edges(
+                tx,
+                HAS_FILE,
+                files,
+                fixed_source={"snapshot_id": snapshot_id},
+                fixed_target={"snapshot_id": snapshot_id},
+                fixed_edge={"snapshot_id": snapshot_id},
+                props_from_row={"file_id": "file_id"},
+            )
+            file_commits = [
+                {
+                    "repo_id": row["repo_id"],
+                    "commit_sha": row["commit_sha"],
+                    "file_id": row["file_id"],
+                    "props": {"repo_id": row["repo_id"], "commit_sha": row["commit_sha"]},
+                }
+                for row in files
+                if row["commit_sha"] is not None
+            ]
+            if file_commits:
+                store.merge_nodes(tx, COMMIT, file_commits, replace_props=False)
+                store.merge_edges(
+                    tx,
+                    FILE_AT_COMMIT,
+                    file_commits,
+                    fixed_source={"snapshot_id": snapshot_id},
+                    fixed_edge={"snapshot_id": snapshot_id},
+                    props_from_row={"commit_sha": "commit_sha"},
+                )
+            store.link_file_declarations(tx, snapshot_id)
+
+        store.link_snapshot_observations(tx, snapshot_id)
+
+        if evidences := payload["evidences"]:
+            store.merge_nodes(tx, EVIDENCE, evidences, replace_props=False)
+            store.merge_edges(
+                tx,
+                SNAPSHOT_HAS_EVIDENCE,
+                evidences,
+                fixed_source={"snapshot_id": snapshot_id},
+                fixed_edge={"snapshot_id": snapshot_id},
+                props_from_row={"evidence_id": "evidence_id"},
+            )
+            obs_links = [
+                {"evidence_id": row["evidence_id"], "observation_id": obs_id}
+                for row in evidences
+                for obs_id in row["observation_ids"]
+            ]
+            store.merge_edges(
+                tx,
+                EVIDENCES_OBSERVATION,
+                obs_links,
+                fixed_target={"snapshot_id": snapshot_id},
+                fixed_edge={"snapshot_id": snapshot_id},
+                props_from_row={"evidence_id": "evidence_id"},
+            )
+            file_links = [
+                {"evidence_id": row["evidence_id"], "file_id": file_id}
+                for row in evidences
+                for file_id in row["file_ids"]
+            ]
+            store.merge_edges(
+                tx,
+                FILE_HAS_EVIDENCE,
+                file_links,
+                fixed_source={"snapshot_id": snapshot_id},
+                fixed_edge={"snapshot_id": snapshot_id},
+                props_from_row={"evidence_id": "evidence_id"},
+            )
+            comp_links = [
+                {"evidence_id": row["evidence_id"], "repo_id": repo_id}
+                for row in evidences
+                for repo_id in row["component_repo_ids"]
+            ]
+            store.merge_edges(
+                tx,
+                COMPONENT_HAS_EVIDENCE,
+                comp_links,
+                fixed_source={"snapshot_id": snapshot_id},
+                fixed_edge={"snapshot_id": snapshot_id},
+                props_from_row={"evidence_id": "evidence_id"},
+            )
+            rel_links = [
+                {"evidence_id": row["evidence_id"], "record_id": rel_id}
+                for row in evidences
+                for rel_id in row["relationship_record_ids"]
+            ]
+            store.link_relationship_evidence(tx, snapshot_id, rel_links)
+
+    def _read_existing_context_hints(self, snapshot_id: str) -> dict[str, Any]:
+        row = self._store.read_snapshot_context_hints(snapshot_id) or {}
+        snap = row.get("snapshot") if isinstance(row, Mapping) else None
+        proj = row.get("project") if isinstance(row, Mapping) else None
+        stage = row.get("stage") if isinstance(row, Mapping) else None
+
+        snapshot_identity: SnapshotIdentity | None = None
+        if isinstance(snap, Mapping) and snap.get("snapshot_identity_json"):
+            snapshot_identity = SnapshotIdentity.model_validate_json(
+                str(snap["snapshot_identity_json"])
+            )
+        return {
+            "has_snapshot": snap is not None,
+            "snapshot_identity": snapshot_identity,
+            "project_id": proj.get("project_id") if isinstance(proj, Mapping) else None,
+            "project_name": proj.get("name") if isinstance(proj, Mapping) else None,
+            "project_source": proj.get("source") if isinstance(proj, Mapping) else None,
+            "project_public_url": proj.get("public_url") if isinstance(proj, Mapping) else None,
+            "stage_id": stage.get("stage_id") if isinstance(stage, Mapping) else None,
+            "ordinal": stage.get("ordinal") if isinstance(stage, Mapping) else None,
+        }
+
+    def load_snapshot_context(self, snapshot_id: str) -> dict[str, Any]:
+        """Read persisted project, stage, snapshot, component, file, and evidence context."""
+        return self._store.read_snapshot_context(snapshot_id)
 
         Neo4jPersistenceWriter._merge_context_tx(tx, context_payload)
 
@@ -663,15 +891,10 @@ class Neo4jPersistenceWriter:
 
     def load_entities(self, snapshot_id: str) -> dict[str, EntityFact]:
         """Read one snapshot into the same fact dictionary shape as all_entities."""
-        records, _, _ = self.driver.execute_query(
-            "MATCH (n:Observation {snapshot_id: $snapshot_id}) "
-            "RETURN properties(n) AS properties ORDER BY n.record_id",
-            snapshot_id=snapshot_id,
-            database_="neo4j",
-        )
-        entities = {}
-        for record in records:
-            properties = record["properties"]
+        entities: dict[str, EntityFact] = {}
+        for properties in self._store.find_nodes(
+            OBSERVATION, where={"snapshot_id": snapshot_id}, order_by="record_id"
+        ):
             values = {
                 key: value for key, value in properties.items() if not key.startswith("span_")
             }
@@ -687,18 +910,10 @@ class Neo4jPersistenceWriter:
 
     def load_relationships(self, snapshot_id: str) -> dict[str, RelationshipFact]:
         """Reconstruct one snapshot's relationship facts from edges and their endpoints."""
-        records, _, _ = self.driver.execute_query(
-            "MATCH (source:Observation {snapshot_id: $snapshot_id})-[r]->"
-            "(target:Observation {snapshot_id: $snapshot_id}) "
-            "WHERE r.snapshot_id = $snapshot_id "
-            "RETURN properties(r) AS properties, type(r) AS relationship_type, "
-            "source.observation_id AS source_id, target.observation_id AS target_id "
-            "ORDER BY r.record_id",
-            snapshot_id=snapshot_id,
-            database_="neo4j",
-        )
-        relationships = {}
-        for record in records:
+        relationships: dict[str, RelationshipFact] = {}
+        for record in self._store.find_edges(
+            endpoint_label="Observation", snapshot_id=snapshot_id, order_by="record_id"
+        ):
             properties = record["properties"]
             values = {
                 key: value

@@ -89,7 +89,9 @@ flowchart TD
 ## Neo4j persistence and association approach
 
 `Neo4jPersistenceWriter` (`backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/neo4j.py`)
-supports both fresh ingestion/handoff replacement and non-destructive context
+uses declarative `NodeModel`/`EdgeModel`/`UniqueConstraint` schemas and `Neo4jGraphStore`
+(`backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/neo4j_store.py`)
+to support both fresh ingestion/handoff replacement and non-destructive context
 association for already-persisted data:
 
 1. **`persist_handoff(handoff, *, context=None)`**: Atomically replaces the
