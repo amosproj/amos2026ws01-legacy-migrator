@@ -1,5 +1,6 @@
 """Contracts shared by ingestion, graph queries, and the backend API."""
 
+from shared_contracts.graph_keys import GraphKey
 from shared_contracts.graph_queries import (
     ComponentMigrationStatus,
     CoupledComponent,
@@ -61,6 +62,7 @@ __all__ = [
     "FileContext",
     "GraphContext",
     "GraphEdge",
+    "GraphKey",
     "GraphNode",
     "GraphNodeType",
     "GraphQueryRequest",

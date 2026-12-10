@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from app.contracts import GraphKey as BackendGraphKey
 from app.contracts import SourceSpan as BackendSourceSpan
 from app.graph.models import (
     GraphEdge as QueryGraphEdge,
@@ -16,7 +17,7 @@ from app.graph.models import (
 )
 from app.graph_schema.models import SourceSpan as GraphSchemaSourceSpan
 from migration_assistant.domain import SourceSpan as IngestionSourceSpan
-from shared_contracts import RelationshipType, SourceSpan
+from shared_contracts import GraphKey, RelationshipType, SourceSpan
 from shared_contracts.graph_identity import compute_entity_id, compute_file_id
 from shared_contracts.node_types import GraphNodeType as CompatibilityGraphNodeType
 from shared_contracts.records import (
@@ -434,3 +435,32 @@ def test_checked_in_project_schema_is_generated_from_the_shared_models():
         "MigrationStatus",
         "ExtractionRun",
     } <= set(schema["$defs"]["GraphNodeType"]["enum"])
+
+
+def test_shared_graph_key_glossary_is_exported_consistently():
+    assert BackendGraphKey is GraphKey
+    assert {
+        GraphKey.PROJECT_ID,
+        GraphKey.STAGE_KEY,
+        GraphKey.STAGE_ID,
+        GraphKey.SNAPSHOT_ID,
+        GraphKey.RUN_ID,
+        GraphKey.REPO_ID,
+        GraphKey.COMMIT_SHA,
+        GraphKey.FILE_ID,
+        GraphKey.EVIDENCE_ID,
+        GraphKey.OBSERVATION_ID,
+        GraphKey.RECORD_ID,
+    } == {
+        "project_id",
+        "stage_key",
+        "stage_id",
+        "snapshot_id",
+        "run_id",
+        "repo_id",
+        "commit_sha",
+        "file_id",
+        "evidence_id",
+        "observation_id",
+        "record_id",
+    }
