@@ -7,13 +7,14 @@ then ``content`` text deltas, or an ``error`` event on failure.
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 from .contracts import GraphNodeType, RelationshipType, SourceSpan, SymbolQueryResult
 
 __all__ = [
     "ChatRequest",
+    "ComparisonRequest",
     "DiffFile",
     "DiffRequest",
     "DiffResponse",
@@ -26,6 +27,8 @@ __all__ = [
 ]
 
 QueryText = Annotated[str, Field(min_length=1, max_length=32_000)]
+# Also keeps the stage usable as a single folder name (no "/" or "..").
+StageId = Annotated[str, Field(pattern=r"^step-[a-z0-9-]+$", max_length=50)]
 
 
 class ChatRequest(BaseModel):
@@ -33,7 +36,22 @@ class ChatRequest(BaseModel):
 
     query: QueryText
     conversation_id: Annotated[str | None, Field(max_length=200)] = None
-    step_id: Annotated[str | None, Field(pattern=r"^step-[a-z0-9-]+$", max_length=50)] = None
+    step_id: StageId | None = None
+
+
+class ComparisonRequest(BaseModel):
+    """Two analyzed stages to compare, sent as ``{earlierStage, laterStage}``."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    earlier_stage: StageId
+    later_stage: StageId
+
+    @model_validator(mode="after")
+    def _distinct_stages(self) -> "ComparisonRequest":
+        if self.earlier_stage == self.later_stage:
+            raise ValueError("earlierStage and laterStage must be different stages")
+        return self
 
 
 class HealthResponse(BaseModel):

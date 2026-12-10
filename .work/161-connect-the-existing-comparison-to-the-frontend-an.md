@@ -58,24 +58,80 @@ None (feature ticket). Depends in practice on #159 for stage, component and file
 
 ## Current state
 
-Status: not started
-Next step: read the ticket above, confirm the behaviour to preserve and write the plan below.
-Blockers: none
+Status: backend API done (plan step 2), not committed; waiting for developer review.
+Next step: after review, plan step 3 (frontend: call `POST /api/comparison` from the #97 stage selection).
+Blockers: Neo4j-backed loading (plan step 4) waits for #159.
 
 ## Plan
 
 <!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
-- [ ] 1. Reproduce the behaviour to preserve through one real caller (add a characterization test if coverage is missing)
-- [ ] 2. …
+- [x] 1. Reproduce the behaviour to preserve through one real caller: the existing
+  `tests/test_stage_compare.py::test_real_step_05_to_step_06` runs the #131 comparison on local step-05/06 runs.
+- [x] 2. Backend API, no frontend: `POST /api/comparison` (`app/main.py`) with `{earlierStage, laterStage}`,
+  answering with the existing `StageComparison` by alias. Data comes only from
+  `load_stage_for(stage)` (`app/comparison_source.py`), which for now reads the newest run under
+  `$COMPARISON_RUNS_DIR/<stage>/`. Tests: `tests/test_comparison_api.py`.
+- [ ] 3. Frontend: reuse the #97 stage selection, call the API, replace mock results, show loading,
+  errors and insufficient data; frontend tests.
+- [ ] 4. Replace the body of `load_stage_for` with Neo4j reads once #159 persists stage, component and file
+  context; retrieve commit-pinned source evidence through the agreed approach.
+- [ ] 5. Run the workflow in the containerized stack; end-to-end test step-05 → step-06 on persisted data.
+- [ ] 6. Document the comparison workflow and its current limitations.
 
 ## Decisions
 
 <!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
+- 2026-12-10 – The endpoint calls `load_stage_for` per stage and then the unchanged `compare_stage_data`;
+  it does not call `compare_stages(run_dir, run_dir)`. – `compare_stages` takes paths and writes them into
+  `problems` and `StageRef.run_dir`; the API must identify stages by name only. Its insufficient-data
+  shape is rebuilt in the endpoint (state, both `StageRef`s, problems, no partial result).
+- 2026-12-10 – `load_stage_for` lives in its own module `app/comparison_source.py` and returns the existing
+  `StageData`. – It is the only place that knows the data source; #159 can swap folders for Neo4j without
+  touching the endpoint or the comparison.
+- 2026-12-10 – Newest run = last subfolder name in sort order. – Ingest names runs `<UTC timestamp>-<suffix>`;
+  the existing real-run test picks runs the same way. Rejected: modification time (changes when copying).
+- 2026-12-10 – A run whose `sources.jsonl` names another stage than its folder is `insufficient_data`. –
+  Otherwise a misplaced run would be reported under the wrong stage name.
+- 2026-12-10 – Stage names must match `^step-[a-z0-9-]+$` (max 50), shared with `ChatRequest.step_id` as
+  `StageId` in `app/schemas.py`; same or blank stage → 422 via Pydantic. – Also stops path traversal,
+  since the stage becomes a folder name.
+- 2026-12-10 – 503 when `COMPARISON_RUNS_DIR` is unset *or* not an existing folder. – Both are server
+  configuration errors, not missing stage data; the message names the variable, not the path.
+- 2026-12-10 – `runDir` is removed with `response_model_exclude`; problem texts are prefixed with the stage
+  and have the run folder replaced by the stage name. – Keeps `stage_compare.py` unchanged (its CLI and
+  Markdown report still need `run_dir`). Known gap: the generated OpenAPI schema still lists `runDir` as
+  required in `StageRef`, although responses never contain it. Fixing it needs a change to `StageRef`
+  (e.g. an API-only model); left for the developer to decide before the frontend types are written.
+- 2026-12-10 – Resolves the `runDir` OpenAPI gap above (developer's choice): `StageRef.run_dir` is now
+  `str | None = None` in `stage_compare.py`, no separate API model. The CLI always sets it, so its
+  output is unchanged; the API still removes it with `response_model_exclude`, because
+  `compare_stage_data` fills it with the local path; the insufficient-data response builds `StageRef`
+  without it.
 
 ## Validation log
 
 <!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
+- 2026-12-10 – `backend/`: `uv run --locked pytest -ra` – 293 passed, 29 skipped, 4 warnings. – Skips:
+  Neo4j integration (no `NEO4J_TEST_URI`), real reference source (no `REFERENCE_SOURCE`). Warnings come from
+  graphify in the ingestion pipeline tests. `test_real_step_05_to_step_06` ran (not skipped) on the local
+  `.cache/compare` runs. New `tests/test_comparison_api.py`: 12 passed (ready, newest run, no run, missing
+  file, wrong stage, 5 × 422, unset env 503, missing folder 503); mock LLM, no Neo4j.
+- 2026-12-10 – `backend/`: `uv run --locked ruff check`, `uv run --locked ruff format --check`,
+  `uv run --locked ty check` – all passed.
+- 2026-12-10 – `backend/`: manual TestClient call with
+  `COMPARISON_RUNS_DIR=code-ingestion-pipeline/.cache/compare`, `{"earlierStage": "step-05", "laterStage":
+  "step-06"}` – 200, `ready`, snapshots `9bb94aae…` / `13ecec1f…`; catalog-service added, db2, frontend-dojo,
+  monolith, proxy modified; 65 file, 298 symbol, 296 relationship changes; no `.cache` path in the body.
+  `step-05` → `step-07` (no run) – 200 `insufficient_data`, `["step-07: no analyzed run for this stage"]`.
+- 2026-12-10 – `backend/`: after making `StageRef.run_dir` optional: `uv run --locked pytest -ra` – 294 passed,
+  29 skipped (same skips and graphify warnings as above); new `test_openapi_does_not_require_run_dir` passes.
+  `uv run --locked ruff check`, `ruff format --check`, `ty check` – all passed.
+- 2026-12-10 – `backend/`: CLI unchanged: `python -m app.stage_compare <step-05 run> <step-06 run>` versus the
+  `HEAD` version of `stage_compare.py` (copied with `git show`, run from the scratchpad) – identical stdout
+  (91 lines), exit 0; both with a missing folder – identical output, exit 2.
 
 ## Noticed, out of scope
 
 <!-- Problems found along the way. Turn them into issues; do not fix them in this branch. -->
+- `COMPARISON_RUNS_DIR` is not yet set in `docker-compose*.yml` or documented in `backend/README.md`;
+  belongs to plan steps 5 and 6 of this ticket (or disappears with Neo4j loading).

@@ -5,6 +5,7 @@ Minimal FastAPI application exposing the query endpoint the frontend needs:
 - ``POST /api/chat``        submit a query, receive an NDJSON answer stream
 - ``GET  /api/health``      liveness check (includes the active model name)
 - ``GET  /api/repositories`` repository list for the frontend picker (mock stub)
+- ``POST /api/comparison``  compare two analyzed migration stages (#161)
 
 The frontend (ticket #27, branch ``create-basic-query-interface``) is hosted
 separately (no single origin), so CORS is enabled for the configured origins
@@ -29,11 +30,19 @@ from fastapi.responses import StreamingResponse
 
 from shared_contracts.records import SnapshotIdentity
 
+from .comparison_source import ComparisonSourceUnavailable, load_stage_for
 from .graph_fragments import resolve_question_fragments
 from .llm import LlmError, create_llm_provider
 from .query_service import QueryService, create_query_service
 from .repositories import list_repositories
-from .schemas import ChatRequest, DiffFile, DiffRequest, DiffResponse, HealthResponse
+from .schemas import (
+    ChatRequest,
+    ComparisonRequest,
+    DiffFile,
+    DiffRequest,
+    DiffResponse,
+    HealthResponse,
+)
 from .source_fragments import (
     FragmentPosition,
     SourceFragment,
@@ -41,6 +50,13 @@ from .source_fragments import (
     resolve_fragment,
 )
 from .source_loader_adapter import LoaderFragmentFetcher
+from .stage_compare import (
+    StageComparison,
+    StageData,
+    StageDataError,
+    StageRef,
+    compare_stage_data,
+)
 
 SERVICE_NAME = "sunsettracker-backend"
 VERSION = "0.2.0"
@@ -187,6 +203,42 @@ def source_fragment(position: FragmentPosition) -> SourceFragment:
         raise HTTPException(
             status_code=404, detail={"code": exc.code, "message": str(exc)}
         ) from exc
+
+
+# Local run folders are a server detail; clients identify a stage by name and snapshot.
+_HIDE_RUN_DIRS = {"earlier": {"run_dir"}, "later": {"run_dir"}}
+
+
+@app.post("/api/comparison", response_model=StageComparison, response_model_exclude=_HIDE_RUN_DIRS)
+def comparison(request: ComparisonRequest) -> StageComparison:
+    """Compare an earlier and a later analyzed stage with the #131 comparison.
+
+    Missing or inconsistent stage data is answered with ``state="insufficient_data"``
+    and the problems found, never with a partial comparison.
+    """
+    loaded: list[StageData] = []
+    problems: list[str] = []
+    for stage in (request.earlier_stage, request.later_stage):
+        try:
+            loaded.append(load_stage_for(stage))
+        except ComparisonSourceUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except StageDataError as error:
+            logger.warning("stage comparison: %s", error)
+            # An OSError message can contain the run folder; keep paths out of the response.
+            problems.extend(
+                f"{stage}: {problem.replace(str(error.run_dir), stage)}"
+                for problem in error.problems
+            )
+
+    if problems:
+        return StageComparison(
+            state="insufficient_data",
+            earlier=StageRef(stage=request.earlier_stage),
+            later=StageRef(stage=request.later_stage),
+            problems=problems,
+        )
+    return compare_stage_data(*loaded)
 
 
 @app.get("/api/repositories")
