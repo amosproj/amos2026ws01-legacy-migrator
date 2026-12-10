@@ -11,7 +11,7 @@ from pathlib import Path
 from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import ValidationError
 
-from migration_assistant.api import ingest_step, persist_handoff
+from migration_assistant.api import associate_snapshot_context, ingest_step, persist_handoff
 from migration_assistant.domain.checkout import CheckoutError
 from migration_assistant.domain.pipeline import (
     HandoffImportError,
@@ -46,8 +46,25 @@ def run_persistence_from_handoff(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--handoff-dir", type=Path, required=True, help="existing ingestion run folder"
     )
+    parser.add_argument("--project-id", help="explicit project ID for graph context")
+    parser.add_argument("--project-name", help="explicit project display name")
+    parser.add_argument("--stage", help="explicit migration stage ID for this handoff")
     parser.add_argument("--verbose", action="store_true", help="show the full traceback on errors")
     return _execute(parser.parse_args(argv), _persist_from_handoff)
+
+
+def run_context_association(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="associate-context",
+        description="Associate an already-persisted Neo4j snapshot with extended graph context.",
+    )
+    parser.add_argument("--snapshot-id", required=True, help="persisted snapshot ID in Neo4j")
+    parser.add_argument("--handoff-dir", type=Path, help="optional run/handoff directory")
+    parser.add_argument("--project-id", help="explicit project ID for graph context")
+    parser.add_argument("--project-name", help="explicit project display name")
+    parser.add_argument("--stage", help="explicit migration stage ID for this snapshot")
+    parser.add_argument("--verbose", action="store_true", help="show the full traceback on errors")
+    return _execute(parser.parse_args(argv), _associate_context)
 
 
 def _execute(args: argparse.Namespace, action: Callable[[argparse.Namespace], None]) -> int:
@@ -77,7 +94,12 @@ def _execute(args: argparse.Namespace, action: Callable[[argparse.Namespace], No
 
 def _persist_from_handoff(args: argparse.Namespace) -> None:
     try:
-        handoff = persist_handoff(args.handoff_dir)
+        handoff = persist_handoff(
+            args.handoff_dir,
+            project_id=args.project_id,
+            project_name=args.project_name,
+            stage_id=args.stage,
+        )
     except HandoffImportError as error:
         _print_import_issues(error.issues)
         raise
@@ -85,6 +107,21 @@ def _persist_from_handoff(args: argparse.Namespace) -> None:
     print(
         f"Success. Persisted snapshot {handoff.snapshot_id}: "
         f"{handoff.entity_count} entities, {handoff.relationship_count} relationships"
+    )
+
+
+def _associate_context(args: argparse.Namespace) -> None:
+    context = associate_snapshot_context(
+        args.snapshot_id,
+        handoff_dir=args.handoff_dir,
+        project_id=args.project_id,
+        project_name=args.project_name,
+        stage_id=args.stage,
+    )
+    print(
+        f"Success. Associated context for snapshot {context.snapshot_id}: "
+        f"{len(context.components)} components, {len(context.files)} files, "
+        f"{len(context.evidences)} evidences, coverage={context.coverage.status}"
     )
 
 
@@ -105,6 +142,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "otherwise config/reference-source.yaml)",
     )
     parser.add_argument("--stage", help="override the stage for this run")
+    parser.add_argument("--project-id", help="override the project ID for this run")
+    parser.add_argument("--project-name", help="override the project name for this run")
     parser.add_argument("--components", nargs="+", help="override the components for this run")
     parser.add_argument("--out", type=Path, help="write the loaded files as JSONL")
     parser.add_argument(
@@ -160,6 +199,10 @@ def _with_overrides(
     overrides = {}
     if args.stage is not None:
         overrides["stage"] = args.stage
+    if getattr(args, "project_id", None) is not None:
+        overrides["project_id"] = args.project_id
+    if getattr(args, "project_name", None) is not None:
+        overrides["project_name"] = args.project_name
     if args.components is not None:
         overrides["components"] = args.components
     if not overrides:

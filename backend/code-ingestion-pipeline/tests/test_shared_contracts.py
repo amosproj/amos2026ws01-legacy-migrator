@@ -374,6 +374,8 @@ def test_checked_in_project_schema_is_generated_from_the_shared_models():
     assert "VectorDocumentRecord" in schema["$defs"]
     assert "GraphQueryRequest" in schema["$defs"]
     assert "MigrationStatusResult" in schema["$defs"]
+    assert "GraphContext" in schema["$defs"]
+    assert "ExtractionCoverage" in schema["$defs"]
     assert "sourceSpan" in schema["$defs"]["SymbolQuerySymbol"]["required"]
     source_node_rule = schema["$defs"]["GraphNode"]["allOf"][0]
     assert "sourceSpan" in source_node_rule["then"]["properties"]["properties"]["required"]
@@ -390,12 +392,22 @@ def test_checked_in_project_schema_is_generated_from_the_shared_models():
     }
     assert {
         "HAS_SNAPSHOT",
+        "HAS_STAGE",
+        "SELECTS_SNAPSHOT",
+        "HAS_COMPONENT",
+        "OF_COMPONENT",
+        "AT_COMMIT",
+        "HAS_CODE_GRAPH",
         "HAS_FILE",
+        "HAS_MEMBER",
         "DECLARES_MEMBER",
         "CONTAINS_TYPE",
         "CALLS",
         "SAME_ENTITY_AS",
         "RECORDED_BY",
+        "SCOPES",
+        "HAS_EVIDENCE",
+        "EVIDENCES",
         "CHANGED",
         "HOSTS",
         "HAS_CHUNK",
@@ -403,9 +415,13 @@ def test_checked_in_project_schema_is_generated_from_the_shared_models():
     } <= {relationship.value for relationship in RelationshipType}
     assert {
         "Project",
+        "Stage",
         "Snapshot",
         "Component",
+        "ComponentState",
         "CodeGraph",
+        "File",
+        "Evidence",
         "Class",
         "Method",
         "Module",

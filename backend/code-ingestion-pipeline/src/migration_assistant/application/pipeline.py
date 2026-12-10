@@ -1,11 +1,13 @@
 """Coordinate pinned source loading and independent component graph extraction."""
 
+import json
 from collections import defaultdict
 from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
 
 from migration_assistant.application.diagnostics import capture_diagnostics
+from migration_assistant.application.graph_context import build_graph_context
 from migration_assistant.application.ports.git_repo import GitRepo
 from migration_assistant.application.ports.pipeline import (
     GraphBuilder,
@@ -17,6 +19,7 @@ from migration_assistant.application.ports.pipeline import (
 from migration_assistant.domain.pipeline import PipelineError, PipelineResult
 from migration_assistant.domain.reference_source import ReferenceSourceConfig
 from migration_assistant.domain.sources import LoadResult, SourceFile
+from shared_contracts.records import CodeGraphRecord, SnapshotIdentity
 
 
 class PipelineService:
@@ -98,8 +101,13 @@ class PipelineService:
             except (OSError, ValueError, RuntimeError) as error:
                 raise PipelineError(f"Canonical handoff failed: {error}") from error
 
+            context = self._build_run_context(config, checkout, loaded, handoff, run)
+            (run / "graph-context.json").write_text(
+                context.model_dump_json(by_alias=True) + "\n", encoding="utf-8"
+            )
+
             try:
-                self.persistence_writer.persist_handoff(handoff)
+                self.persistence_writer.persist_handoff(handoff, context=context)
             # TODO handle errors more gracefully here. This does not catch neo4j errors
             except (OSError, ValueError, RuntimeError) as error:
                 raise PipelineError(f"Persistng code graph to neo4j failed: {error}") from error
@@ -113,4 +121,55 @@ class PipelineService:
             handoff.entity_count,
             handoff.relationship_count,
             handoff.snapshot_id,
+        )
+
+    @staticmethod
+    def _build_run_context(config, checkout, loaded, handoff, run):
+        identity_path = run / "snapshot-identity.json"
+        snapshot_identity = (
+            SnapshotIdentity.model_validate_json(identity_path.read_text(encoding="utf-8"))
+            if identity_path.is_file()
+            else None
+        )
+        code_graphs_path = run / "code-graphs.jsonl"
+        code_graphs = (
+            [
+                CodeGraphRecord.model_validate_json(line)
+                for line in code_graphs_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            if code_graphs_path.is_file()
+            else []
+        )
+        issues_path = run / "relationship-issues.jsonl"
+        relationship_issue_count = (
+            sum(1 for line in issues_path.read_text(encoding="utf-8").splitlines() if line.strip())
+            if issues_path.is_file()
+            else 0
+        )
+        failed_sources: dict[str, list[str]] = {}
+        graphs_dir = run / "graphs"
+        if graphs_dir.is_dir():
+            for coverage_file in sorted(graphs_dir.glob("*/extraction-coverage.json")):
+                data = json.loads(coverage_file.read_text(encoding="utf-8"))
+                if failed := data.get("failedSources"):
+                    failed_sources[coverage_file.parent.name] = list(failed)
+
+        return build_graph_context(
+            snapshot_id=handoff.snapshot_id,
+            entities=handoff.all_entities,
+            relationships=handoff.all_relationships,
+            run_id=run.name,
+            snapshot_identity=snapshot_identity,
+            code_graphs=code_graphs,
+            load_result=loaded,
+            checkout=checkout,
+            project_id=config.project_id,
+            project_name=config.project_name,
+            project_source=config.source,
+            project_public_url=config.public_url,
+            failed_sources=failed_sources,
+            relationship_issue_count=relationship_issue_count,
+            handoff_issue_count=len(handoff.issues),
+            has_run_metadata=True,
         )

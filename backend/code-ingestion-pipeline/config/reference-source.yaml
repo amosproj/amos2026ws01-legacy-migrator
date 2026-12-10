@@ -9,6 +9,10 @@ source: "https://github.com/legacy-modernization-example/legacy-example-stages"
 # Base URL of the GitHub organisation. Used later to build GitHub links.
 public_url: "https://github.com/legacy-modernization-example"
 
+# Stable project identifier and display name for knowledge-graph context.
+project_id: "legacy-example-stages"
+project_name: "IBM Application Modernization Example"
+
 # Stage tag to analyse (step-00 ... step-10).
 stage: step-00
 

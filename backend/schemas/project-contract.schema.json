@@ -21,6 +21,65 @@
       "title": "Chunker",
       "type": "object"
     },
+    "CodeGraphContext": {
+      "additionalProperties": false,
+      "description": "Component code-graph root and its member/file observation IDs.",
+      "properties": {
+        "recordId": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Recordid",
+          "type": "string"
+        },
+        "snapshotId": {
+          "minLength": 1,
+          "title": "Snapshotid",
+          "type": "string"
+        },
+        "repoId": {
+          "minLength": 1,
+          "title": "Repoid",
+          "type": "string"
+        },
+        "commitSha": {
+          "anyOf": [
+            {
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commitsha"
+        },
+        "memberObservationIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Memberobservationids",
+          "type": "array"
+        },
+        "fileObservationIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fileobservationids",
+          "type": "array"
+        },
+        "extractor": {
+          "$ref": "#/$defs/Extractor"
+        }
+      },
+      "required": [
+        "recordId",
+        "snapshotId",
+        "repoId",
+        "extractor"
+      ],
+      "title": "CodeGraphContext",
+      "type": "object"
+    },
     "CodeGraphPayload": {
       "additionalProperties": false,
       "description": "Root of the code subgraph extracted from one pinned repository.",
@@ -312,6 +371,154 @@
       "title": "ComparisonResult",
       "type": "object"
     },
+    "ComponentContext": {
+      "additionalProperties": false,
+      "description": "Component and snapshot-scoped component-state context.",
+      "properties": {
+        "repoId": {
+          "minLength": 1,
+          "title": "Repoid",
+          "type": "string"
+        },
+        "commitSha": {
+          "anyOf": [
+            {
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commitsha"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "enum": [
+                "legacy",
+                "target"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin"
+        },
+        "migrationRole": {
+          "anyOf": [
+            {
+              "enum": [
+                "legacy",
+                "target",
+                "transition",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Migrationrole"
+        },
+        "publicUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Publicurl"
+        },
+        "selectedFileCount": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selectedfilecount"
+        },
+        "coveredFileCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Coveredfilecount",
+          "type": "integer"
+        },
+        "uncoveredFileCount": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uncoveredfilecount"
+        },
+        "symbolCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Symbolcount",
+          "type": "integer"
+        },
+        "unresolvedSymbolCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Unresolvedsymbolcount",
+          "type": "integer"
+        },
+        "coverageStatus": {
+          "default": "unknown",
+          "enum": [
+            "complete",
+            "partial",
+            "unknown"
+          ],
+          "title": "Coveragestatus",
+          "type": "string"
+        },
+        "missingContext": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missingcontext",
+          "type": "array"
+        }
+      },
+      "required": [
+        "repoId"
+      ],
+      "title": "ComponentContext",
+      "type": "object"
+    },
     "ComponentMigrationStatus": {
       "description": "Migration status entry for a system component.",
       "properties": {
@@ -564,6 +771,168 @@
       "title": "Embedding",
       "type": "object"
     },
+    "EvidenceContext": {
+      "additionalProperties": false,
+      "description": "Verifiable source, file, or commit evidence attached to graph facts.",
+      "properties": {
+        "evidenceId": {
+          "minLength": 1,
+          "title": "Evidenceid",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "source_span",
+            "source_file",
+            "commit",
+            "reference"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "locator": {
+          "minLength": 1,
+          "title": "Locator",
+          "type": "string"
+        },
+        "repoId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repoid"
+        },
+        "commitSha": {
+          "anyOf": [
+            {
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commitsha"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "startLine": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Startline"
+        },
+        "endLine": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endline"
+        },
+        "startColumn": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Startcolumn"
+        },
+        "endColumn": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endcolumn"
+        },
+        "githubUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Githuburl"
+        },
+        "observationIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Observationids",
+          "type": "array"
+        },
+        "fileIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fileids",
+          "type": "array"
+        },
+        "componentRepoIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Componentrepoids",
+          "type": "array"
+        },
+        "relationshipRecordIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Relationshiprecordids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "evidenceId",
+        "kind",
+        "locator"
+      ],
+      "title": "EvidenceContext",
+      "type": "object"
+    },
     "ExternalSymbolObservationPayload": {
       "additionalProperties": false,
       "properties": {
@@ -647,6 +1016,147 @@
       "title": "ExternalSymbolObservationRecord",
       "type": "object"
     },
+    "ExtractionCoverage": {
+      "additionalProperties": false,
+      "description": "Explicit file, symbol, and issue coverage recorded for an extraction.",
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "unknown"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "selectedFileCount": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selectedfilecount"
+        },
+        "coveredFileCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Coveredfilecount",
+          "type": "integer"
+        },
+        "uncoveredFileCount": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uncoveredfilecount"
+        },
+        "skippedFileCount": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Skippedfilecount"
+        },
+        "entityCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Entitycount",
+          "type": "integer"
+        },
+        "symbolCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Symbolcount",
+          "type": "integer"
+        },
+        "externalSymbolCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Externalsymbolcount",
+          "type": "integer"
+        },
+        "unresolvedSymbolCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Unresolvedsymbolcount",
+          "type": "integer"
+        },
+        "relationshipCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Relationshipcount",
+          "type": "integer"
+        },
+        "relationshipIssueCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Relationshipissuecount",
+          "type": "integer"
+        },
+        "handoffIssueCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Handoffissuecount",
+          "type": "integer"
+        },
+        "loadedByLanguage": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Loadedbylanguage",
+          "type": "object"
+        },
+        "skippedByReason": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Skippedbyreason",
+          "type": "object"
+        },
+        "failedSources": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Failedsources",
+          "type": "object"
+        },
+        "uncoveredFiles": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Uncoveredfiles",
+          "type": "object"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ExtractionCoverage",
+      "type": "object"
+    },
     "Extractor": {
       "additionalProperties": false,
       "properties": {
@@ -666,6 +1176,247 @@
         "version"
       ],
       "title": "Extractor",
+      "type": "object"
+    },
+    "FileContext": {
+      "additionalProperties": false,
+      "description": "Reconciled source-file inventory and extraction status within a snapshot.",
+      "properties": {
+        "fileId": {
+          "minLength": 1,
+          "title": "Fileid",
+          "type": "string"
+        },
+        "repoId": {
+          "minLength": 1,
+          "title": "Repoid",
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "commitSha": {
+          "anyOf": [
+            {
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commitsha"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Language"
+        },
+        "sizeBytes": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sizebytes"
+        },
+        "contentSha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contentsha256"
+        },
+        "publicUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Publicurl"
+        },
+        "githubUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Githuburl"
+        },
+        "extractionStatus": {
+          "enum": [
+            "extracted",
+            "unextracted",
+            "observed_only"
+          ],
+          "title": "Extractionstatus",
+          "type": "string"
+        },
+        "symbolCount": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Symbolcount",
+          "type": "integer"
+        },
+        "sourceSpan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceSpan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "fileId",
+        "repoId",
+        "path",
+        "name",
+        "extractionStatus"
+      ],
+      "title": "FileContext",
+      "type": "object"
+    },
+    "GraphContext": {
+      "additionalProperties": false,
+      "description": "Extended project, stage, component, snapshot, file, and evidence context.",
+      "properties": {
+        "schemaVersion": {
+          "const": "1.0.0",
+          "default": "1.0.0",
+          "title": "Schemaversion",
+          "type": "string"
+        },
+        "snapshotId": {
+          "minLength": 1,
+          "title": "Snapshotid",
+          "type": "string"
+        },
+        "analysisId": {
+          "minLength": 1,
+          "title": "Analysisid",
+          "type": "string"
+        },
+        "runId": {
+          "minLength": 1,
+          "title": "Runid",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "snapshotIdentity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapshotIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "components": {
+          "items": {
+            "$ref": "#/$defs/ComponentContext"
+          },
+          "title": "Components",
+          "type": "array"
+        },
+        "codeGraphs": {
+          "items": {
+            "$ref": "#/$defs/CodeGraphContext"
+          },
+          "title": "Codegraphs",
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/FileContext"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "evidences": {
+          "items": {
+            "$ref": "#/$defs/EvidenceContext"
+          },
+          "title": "Evidences",
+          "type": "array"
+        },
+        "coverage": {
+          "$ref": "#/$defs/ExtractionCoverage"
+        },
+        "missingContext": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missingcontext",
+          "type": "array"
+        }
+      },
+      "required": [
+        "snapshotId",
+        "analysisId",
+        "runId",
+        "coverage"
+      ],
+      "title": "GraphContext",
       "type": "object"
     },
     "GraphEdge": {
@@ -793,11 +1544,13 @@
       "description": "Node labels used by graph query and persistence DTOs.",
       "enum": [
         "Project",
+        "Stage",
         "Snapshot",
         "Component",
         "ComponentState",
         "CodeGraph",
         "File",
+        "Evidence",
         "Class",
         "Interface",
         "Method",
@@ -1015,6 +1768,58 @@
       "title": "MigrationStep",
       "type": "object"
     },
+    "ProjectContext": {
+      "additionalProperties": false,
+      "description": "System-level project identity when explicitly known.",
+      "properties": {
+        "projectId": {
+          "minLength": 1,
+          "title": "Projectid",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "publicUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Publicurl"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "title": "ProjectContext",
+      "type": "object"
+    },
     "RelationshipPayload": {
       "additionalProperties": false,
       "properties": {
@@ -1159,12 +1964,18 @@
       "enum": [
         "HAS_SNAPSHOT",
         "HAS_BASELINE",
+        "HAS_STAGE",
+        "SELECTS_SNAPSHOT",
         "HAS_COMPONENT",
         "OF_COMPONENT",
+        "AT_COMMIT",
         "HAS_CODE_GRAPH",
         "HAS_FILE",
+        "HAS_MEMBER",
         "RECORDED_BY",
         "SCOPES",
+        "HAS_EVIDENCE",
+        "EVIDENCES",
         "CHANGED",
         "SAME_ENTITY_AS",
         "PROVIDES",
@@ -1369,6 +2180,84 @@
         "endLine"
       ],
       "title": "SourceSpan",
+      "type": "object"
+    },
+    "StageContext": {
+      "additionalProperties": false,
+      "description": "Migration stage identity, distinct from analysis snapshot identity.",
+      "properties": {
+        "stageKey": {
+          "minLength": 1,
+          "title": "Stagekey",
+          "type": "string"
+        },
+        "stageId": {
+          "minLength": 1,
+          "title": "Stageid",
+          "type": "string"
+        },
+        "stepId": {
+          "minLength": 1,
+          "title": "Stepid",
+          "type": "string"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Projectid"
+        },
+        "ordinal": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ordinal"
+        },
+        "umbrellaRef": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Umbrellaref"
+        },
+        "umbrellaCommitSha": {
+          "anyOf": [
+            {
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Umbrellacommitsha"
+        }
+      },
+      "required": [
+        "stageKey",
+        "stageId",
+        "stepId"
+      ],
+      "title": "StageContext",
       "type": "object"
     },
     "SymbolObservationPayload": {
@@ -1808,6 +2697,9 @@
     },
     {
       "$ref": "#/$defs/RelationshipRecord"
+    },
+    {
+      "$ref": "#/$defs/GraphContext"
     },
     {
       "$ref": "#/$defs/GraphNode"

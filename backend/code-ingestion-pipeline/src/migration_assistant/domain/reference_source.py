@@ -19,6 +19,8 @@ class ReferenceSourceConfig(BaseModel):
 
     source: str = Field(min_length=1)
     public_url: str
+    project_id: str | None = Field(default=None, min_length=1)
+    project_name: str | None = Field(default=None, min_length=1)
     # Opaque key: only a safety check (not empty, no leading "-", limited characters).
     stage: str = Field(pattern=r"^[A-Za-z0-9._/][A-Za-z0-9._/-]*$")
     # An omitted or empty filter selects every component in the stage.
@@ -27,6 +29,13 @@ class ReferenceSourceConfig(BaseModel):
     include: list[str] = Field(min_length=1)
     exclude: list[str]
     max_file_size_kb: int = Field(default=1024, gt=0)
+
+    @field_validator("project_id", "project_name")
+    @classmethod
+    def _optional_text_is_not_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("must not be empty")
+        return value.strip() if value is not None else None
 
     @field_validator("public_url")
     @classmethod

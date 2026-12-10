@@ -102,6 +102,8 @@ The local umbrella repository must have its selected component submodules initia
 | Setting | Meaning |
 |---|---|
 | `stage` | Stage tag, such as `step-00` or `step-04a` |
+| `project_id` | Optional stable project identifier (set in `config/reference-source.yaml`, or `None` to mark project context missing) |
+| `project_name` | Optional human-readable project name |
 | `components` | Omit or use `[]` to select every component in that stage; a list restricts selection |
 | `source` | HTTPS URL or local umbrella repository path |
 | `workspace` | Checkout cache, default `.cache/reference` |
@@ -124,6 +126,7 @@ CLI overrides:
 
 ```bash
 uv run --project .. ingest --stage step-04a
+uv run --project .. ingest --stage step-04a --project-id my-project --project-name "My Project"
 uv run --project .. ingest --components monolith catalog-service
 uv run --project .. ingest --config config/reference-source.local.yaml
 uv run --project .. ingest --output-dir .cache/ingestion --verbose
@@ -139,6 +142,14 @@ To persist an already-written handoff without repeating checkout or extraction:
 
 ```bash
 uv run --project .. persist-handoff --handoff-dir .cache/ingestion/<existing-run>
+uv run --project .. persist-handoff --handoff-dir .cache/ingestion/<existing-run> --project-id legacy-example-stages --stage step-06
+```
+
+To associate an already-persisted snapshot in Neo4j with extended project, stage,
+component, file, and evidence context without replacing existing observations:
+
+```bash
+uv run --project .. associate-context --snapshot-id <snapshot-id> --handoff-dir .cache/ingestion/<existing-run> --project-id legacy-example-stages --stage step-06
 ```
 
 This reads `snapshot-identity.json`, `entities.jsonl`, and `relationships.jsonl`
@@ -163,19 +174,39 @@ with paths relative to `backend/`:
 ```python
 from pathlib import Path
 
-from migration_assistant.api import ingest_step, load_snapshot, persist_handoff
+from migration_assistant.api import (
+    associate_snapshot_context,
+    ingest_step,
+    load_snapshot,
+    load_snapshot_context,
+    persist_handoff,
+)
 from migration_assistant.domain.reference_source import load_config
 
 config = load_config(Path("code-ingestion-pipeline/config/reference-source.yaml"))
 result = ingest_step(config, Path("code-ingestion-pipeline/.cache/ingestion"))
 snapshot = load_snapshot(result.snapshot_id)
+context = load_snapshot_context(result.snapshot_id)
 
 # Replay an existing run without extracting again:
 handoff = persist_handoff(result.run_directory)
+
+# Associate already-persisted Neo4j facts with extended graph context:
+associated = associate_snapshot_context(
+    result.snapshot_id,
+    handoff_dir=result.run_directory,
+    project_id="legacy-example-stages",
+    stage_id="step-06",
+)
 ```
 
-`persist_handoff` returns rejected rows in `handoff.issues`. The backend image
-includes the Python package for snapshot reads. Compose uses
+`ingest_step` keeps its existing `(config, output_dir, *, source_export=None, on_loaded=None, progress=None)` signature and returns a `PipelineResult`.
+`PipelineService.run` also keeps its existing call signature, writes `graph-context.json` and per-component `extraction-coverage.json`, and now calls `PersistenceWriter.persist_handoff(handoff, context=context)`. Any custom `PersistenceWriter` implementation must accept `context: GraphContext | None = None` on `persist_handoff` and implement `persist_context(context: GraphContext) -> None`.
+
+`persist_handoff` remains compatible with a single `handoff_dir` argument and accepts optional keyword-only overrides (`project_id`, `project_name`, `project_source`, `project_public_url`, `stage_id`, `ordinal`). It returns rejected rows in `handoff.issues`.
+`associate_snapshot_context` attaches extended project, stage, component, file, and evidence context to an already-persisted snapshot in Neo4j without altering existing observations or symbol relationships.
+`load_snapshot_context` reads the persisted context structure (`project`, `stages`, `snapshot`, `extraction_runs`, `components`, `evidences`, `counts`) for one `snapshot_id`.
+The backend image includes the Python package for snapshot reads. Compose uses
 `bolt://neo4j:7687` inside its network. Run extraction on the host as described
 above.
 
@@ -217,9 +248,11 @@ Each successful source load creates a unique run directory:
   code-graphs.jsonl
   entities.jsonl
   relationships.jsonl
+  graph-context.json
   relationship-issues.jsonl       # only when normalization reports issues
   graphs/<repoId>/
     extract.log
+    extraction-coverage.json
     graphify-out/
       graph.json
       graph.html
@@ -255,6 +288,9 @@ per-component mode, including its existing path-resolution behavior. Its outputs
 - `code-graphs.jsonl`: repository roots with member and file observation IDs.
 - `snapshot-identity.json`: source revisions, extractor versions, extraction
   configuration, and the deterministic snapshot ID shared by all facts.
+- `graph-context.json`: project, stage, component, file, evidence, and coverage
+  context written alongside canonical facts; see the
+  [extended graph schema](../../Documentation/graph-schema/initial-graph-schema.md).
 - `relationship-issues.jsonl`: diagnostics with raw edge data, when present.
 
 When Graphify reports one line for a declaration, the handoff writer uses

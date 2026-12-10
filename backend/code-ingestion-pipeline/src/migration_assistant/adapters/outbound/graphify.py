@@ -1,8 +1,10 @@
 """Extract per-component graphs directly from pinned checkout files."""
 
+import json
 import logging
 from pathlib import Path
 
+from app.graph_schema.models import normalize_path
 from migration_assistant.application.diagnostics import capture_diagnostics
 from migration_assistant.domain.checkout import ComponentCheckout
 from migration_assistant.domain.pipeline import PipelineError
@@ -43,7 +45,11 @@ class GraphifyAdapter:
         artifacts = output / "graphify-out"
         artifacts.mkdir(parents=True, exist_ok=True)
         extraction = extract(paths, root=component_root, cache_root=output)
-        if extraction.get("failed_sources"):
+        failed_sources = [
+            _relative_failed_source(item, component_root)
+            for item in (extraction.get("failed_sources") or ())
+        ]
+        if failed_sources:
             # Graphify also reports unsupported grammars and empty parses here.
             # Keep the extracted portion, matching its code-only CLI behavior.
             logger.warning(
@@ -51,6 +57,10 @@ class GraphifyAdapter:
                 member.repo_id,
                 extraction["failed_sources"],
             )
+        (output / "extraction-coverage.json").write_text(
+            json.dumps({"failedSources": sorted(set(failed_sources))}, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
         # Use the same graph-building defaults as develop's cluster-only load;
         # original_links below retains parallel edges and their direction even
         # though community calculation and report generation are omitted.
@@ -75,3 +85,14 @@ class GraphifyAdapter:
             if not artifact.is_file() or not artifact.stat().st_size:
                 raise PipelineError(f"Graphify did not produce {name}")
         return graph_path
+
+
+def _relative_failed_source(raw: object, component_root: Path) -> str:
+    text = str(raw)
+    candidate = Path(text)
+    if candidate.is_absolute():
+        try:
+            return normalize_path(candidate.resolve().relative_to(component_root).as_posix())
+        except ValueError:
+            pass
+    return normalize_path(text)

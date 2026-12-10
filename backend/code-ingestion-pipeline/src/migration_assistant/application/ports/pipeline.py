@@ -7,6 +7,7 @@ from migration_assistant.domain.checkout import CheckoutResult, ComponentCheckou
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from migration_assistant.domain.reference_source import ReferenceSourceConfig
 from migration_assistant.domain.sources import LoadResult, SourceFile
+from shared_contracts.records import GraphContext
 
 
 class SourceLoader(Protocol):
@@ -37,4 +38,8 @@ class PipelineStorage(Protocol):
 
 
 class PersistenceWriter(Protocol):
-    def persist_handoff(self, handoff: RelationshipHandoffResult) -> None: ...
+    def persist_handoff(
+        self, handoff: RelationshipHandoffResult, *, context: GraphContext | None = None
+    ) -> None: ...
+
+    def persist_context(self, context: GraphContext) -> None: ...

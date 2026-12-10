@@ -21,6 +21,7 @@ from neo4j.exceptions import ConstraintError
 
 from migration_assistant.adapters.outbound.graphify_relationships import write_jsonl_records
 from migration_assistant.adapters.outbound.neo4j import Neo4jPersistenceWriter
+from migration_assistant.application.graph_context import build_graph_context
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from shared_contracts.records import (
     ExternalSymbolObservationFact,
@@ -28,6 +29,7 @@ from shared_contracts.records import (
     SymbolObservationFact,
     UnresolvedSymbolObservationFact,
 )
+from shared_contracts.snapshot_identity import compute_snapshot_identity
 from shared_contracts.source_span import SourceSpan
 
 pytestmark = pytest.mark.skipif(
@@ -46,9 +48,25 @@ def database():
         try:
             yield driver, snapshot
         finally:
+            snapshots = [snapshot, f"{snapshot}-other"]
+            driver.execute_query(
+                "MATCH (s:Snapshot) WHERE s.snapshot_id IN $snapshots "
+                "OPTIONAL MATCH (s)-[:RECORDED_BY]->(er:ExtractionRun) "
+                "OPTIONAL MATCH (st:Stage)-[:SELECTS_SNAPSHOT]->(s) "
+                "OPTIONAL MATCH (p:Project)-[:HAS_SNAPSHOT]->(s) "
+                "OPTIONAL MATCH (s)-[:HAS_COMPONENT]->(cs:ComponentState) "
+                "OPTIONAL MATCH (cs)-[:OF_COMPONENT]->(c:Component) "
+                "OPTIONAL MATCH (cs)-[:AT_COMMIT]->(cm:Commit) "
+                "OPTIONAL MATCH (cs)-[:HAS_CODE_GRAPH]->(cg:CodeGraph) "
+                "OPTIONAL MATCH (cg)-[:HAS_FILE]->(f:File) "
+                "OPTIONAL MATCH (s)-[:HAS_EVIDENCE]->(ev:Evidence) "
+                "DETACH DELETE f, cg, cs, er, st, p, s, c, cm, ev",
+                snapshots=snapshots,
+                database_="neo4j",
+            )
             driver.execute_query(
                 "MATCH (n:Observation) WHERE n.snapshot_id IN $snapshots DETACH DELETE n",
-                snapshots=[snapshot, f"{snapshot}-other"],
+                snapshots=snapshots,
                 database_="neo4j",
             )
 
@@ -459,3 +477,175 @@ def test_relationship_record_id_is_unique_within_native_type(database, relations
             database_="neo4j",
         )
     assert writer.load_relationships(snapshot) == {fact.record_id: fact}
+
+
+def test_persists_extended_context_and_verifies_ownership_paths(database):
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    commit_sha = "a" * 40
+    identity = compute_snapshot_identity(
+        {"source-repo": commit_sha, "owner-repo": commit_sha},
+        [{"name": "test-extractor", "version": "1.2.3"}],
+        {"graphMode": "per-component"},
+    )
+    original = handoff(snapshot, relationships=relationship_facts(snapshot))
+    sources = [
+        {
+            "repoId": "source-repo",
+            "origin": "legacy",
+            "stage": "step-05",
+            "commitSha": commit_sha,
+            "publicUrl": "https://example.test/org/source-repo",
+            "path": "src/Service.java",
+            "language": "java",
+            "sizeBytes": 120,
+            "contentSha256": "c" * 64,
+            "content": "\n".join(f"// line {i}" for i in range(1, 10)),
+        },
+        {
+            "repoId": "source-repo",
+            "origin": "legacy",
+            "stage": "step-05",
+            "commitSha": commit_sha,
+            "publicUrl": "https://example.test/org/source-repo",
+            "path": "Dockerfile",
+            "language": "dockerfile",
+            "sizeBytes": 20,
+            "contentSha256": "d" * 64,
+            "content": "FROM scratch\n",
+        },
+    ]
+    context = build_graph_context(
+        snapshot_id=snapshot,
+        entities=original.all_entities,
+        relationships=original.all_relationships,
+        run_id=f"run-{snapshot}",
+        snapshot_identity=identity,
+        sources=sources,
+        project_id=f"project-{snapshot}",
+        project_name="Test Project",
+        stage_id="step-05",
+        ordinal=5,
+        has_run_metadata=True,
+    )
+
+    writer.persist_handoff(original, context=context)
+
+    rows, _, _ = driver.execute_query(
+        "MATCH (p:Project {project_id: $project_id})-[:HAS_STAGE]->(st:Stage)"
+        "-[:SELECTS_SNAPSHOT]->(s:Snapshot {snapshot_id: $snapshot})"
+        "-[:HAS_COMPONENT]->(cs:ComponentState)-[:OF_COMPONENT]->(c:Component) "
+        "MATCH (cs)-[:HAS_CODE_GRAPH]->(cg:CodeGraph)-[:HAS_FILE]->(f:File) "
+        "OPTIONAL MATCH (f)-[:DECLARES]->(obs:Observation) "
+        "RETURN p.project_id AS project_id, st.stage_id AS stage_id, "
+        "s.analysis_id AS analysis_id, s.source_snapshot_id AS source_snapshot_id, "
+        "c.repo_id AS repo_id, f.path AS path, f.extraction_status AS extraction_status, "
+        "count(obs) AS declared_count ORDER BY f.path",
+        project_id=f"project-{snapshot}",
+        snapshot=snapshot,
+        database_="neo4j",
+    )
+    assert [(r["stage_id"], r["repo_id"], r["path"], r["extraction_status"]) for r in rows] == [
+        ("step-05", "source-repo", "Dockerfile", "unextracted"),
+        ("step-05", "source-repo", "src/Service.java", "extracted"),
+    ]
+    assert rows[0]["declared_count"] == 0
+    assert rows[1]["declared_count"] == 1
+    assert rows[0]["analysis_id"] == snapshot
+    assert rows[0]["source_snapshot_id"] == identity.source_snapshot_id
+
+    ev_rows, _, _ = driver.execute_query(
+        "MATCH (ev:Evidence)-[:EVIDENCES]->(obs:Observation {snapshot_id: $snapshot}) "
+        "RETURN obs.observation_id AS observation_id, ev.kind AS kind, ev.locator AS locator",
+        snapshot=snapshot,
+        database_="neo4j",
+    )
+    assert any(
+        row["observation_id"] == "located" and row["kind"] == "source_span" for row in ev_rows
+    )
+    assert writer.load_entities(snapshot) == original.all_entities
+    assert writer.load_relationships(snapshot) == original.all_relationships
+
+
+def test_repeated_context_persistence_creates_no_duplicate_nodes_or_edges(database):
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    original = handoff(snapshot, relationships=relationship_facts(snapshot))
+    context = build_graph_context(
+        snapshot_id=snapshot,
+        entities=original.all_entities,
+        relationships=original.all_relationships,
+        run_id=f"run-{snapshot}",
+        project_id=f"project-{snapshot}",
+        stage_id="step-06",
+        has_run_metadata=True,
+    )
+
+    writer.persist_handoff(original, context=context)
+    writer.persist_context(context)
+    writer.persist_handoff(original, context=context)
+
+    counts, _, _ = driver.execute_query(
+        "MATCH (s:Snapshot {snapshot_id: $snapshot}) "
+        "OPTIONAL MATCH (p:Project {project_id: $project_id}) "
+        "OPTIONAL MATCH (st:Stage)-[:SELECTS_SNAPSHOT]->(s) "
+        "OPTIONAL MATCH (s)-[:RECORDED_BY]->(er:ExtractionRun) "
+        "OPTIONAL MATCH (s)-[:HAS_COMPONENT]->(cs:ComponentState) "
+        "OPTIONAL MATCH (cs)-[:HAS_CODE_GRAPH]->(cg:CodeGraph) "
+        "OPTIONAL MATCH (cg)-[:HAS_FILE]->(f:File) "
+        "RETURN count(DISTINCT p) AS projects, count(DISTINCT st) AS stages, "
+        "count(DISTINCT s) AS snapshots, count(DISTINCT er) AS runs, "
+        "count(DISTINCT cs) AS component_states, count(DISTINCT cg) AS code_graphs, "
+        "count(DISTINCT f) AS files",
+        snapshot=snapshot,
+        project_id=f"project-{snapshot}",
+        database_="neo4j",
+    )
+    row = counts[0]
+    assert row["projects"] == 1
+    assert row["stages"] == 1
+    assert row["snapshots"] == 1
+    assert row["runs"] == 1
+    assert row["component_states"] == 2
+    assert row["code_graphs"] == 2
+    assert row["files"] == 1
+
+
+def test_associates_already_persisted_snapshot_preserving_existing_facts(database):
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    original = handoff(snapshot, relationships=relationship_facts(snapshot))
+    writer.persist_handoff(original)
+
+    # Simulate legacy pre-#159 state with only :Observation nodes and edges.
+    driver.execute_query(
+        "MATCH (n) WHERE (n:Snapshot OR n:ExtractionRun OR n:ComponentState "
+        "OR n:CodeGraph OR n:File) AND n.snapshot_id = $snapshot DETACH DELETE n",
+        snapshot=snapshot,
+        database_="neo4j",
+    )
+    assert writer.load_entities(snapshot) == original.all_entities
+    assert writer.load_relationships(snapshot) == original.all_relationships
+
+    # First pass without project/stage/sources records missing context explicitly.
+    partial_ctx = writer.associate_persisted_snapshot(snapshot)
+    assert partial_ctx.project is None
+    assert partial_ctx.stage is None
+    assert "project" in partial_ctx.missing_context
+    assert "stage" in partial_ctx.missing_context
+    assert "sources" in partial_ctx.missing_context
+
+    # Second pass supplies project and stage context non-destructively.
+    enriched_ctx = writer.associate_persisted_snapshot(
+        snapshot,
+        project_id=f"project-{snapshot}",
+        project_name="Associated Project",
+        stage_id="step-06",
+    )
+    assert enriched_ctx.project is not None
+    assert enriched_ctx.stage is not None
+    loaded_ctx = writer.load_snapshot_context(snapshot)
+    assert loaded_ctx["project"]["project_id"] == f"project-{snapshot}"
+    assert [s["stage_id"] for s in loaded_ctx["stages"]] == ["step-06"]
+    assert writer.load_entities(snapshot) == original.all_entities
+    assert writer.load_relationships(snapshot) == original.all_relationships
