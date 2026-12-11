@@ -276,7 +276,7 @@ def test_catalog_handoff_persists_ownership_paths_and_supports_context_associati
             "MATCH (ev:Evidence)-[:EVIDENCES]->(obs) "
             "WHERE obs.name IN ['ProductResource', 'CategoryResource'] "
             "RETURN st.stage_id AS stage, c.repo_id AS repo, f.path AS path, "
-            "obs.name AS name, ev.locator AS locator ORDER BY obs.name",
+            "obs.name AS name, collect(DISTINCT ev.locator) AS locators ORDER BY name",
             step=STEP,
             snapshot_id=snapshot_id,
             repo_id=REPOSITORY,
