@@ -286,7 +286,11 @@ def test_catalog_handoff_persists_ownership_paths_and_supports_context_associati
         (STEP, REPOSITORY, "CategoryResource"),
         (STEP, REPOSITORY, "ProductResource"),
     ]
-    assert all(r["locator"].startswith(f"git:{REPOSITORY}@{COMMIT_SHA}:") for r in routes)
+    assert all(
+        r["locators"]
+        and all(loc.startswith(f"git:{REPOSITORY}@{COMMIT_SHA}:") for loc in r["locators"])
+        for r in routes
+    )
 
     restored = load_snapshot(snapshot_id)
     assert restored.all_entities == persisted_catalog_handoff.all_entities
