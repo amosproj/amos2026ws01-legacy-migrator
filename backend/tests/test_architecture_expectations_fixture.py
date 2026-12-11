@@ -5,6 +5,9 @@ from pathlib import Path
 import yaml
 
 EXPECTATIONS_FILE = Path(__file__).resolve().parents[1] / "expectations" / "step-06.yaml"
+RESEARCH_DOC = (
+    Path(__file__).resolve().parents[2] / "Documentation" / "architecture-validation-research.md"
+)
 VALID_VERDICTS = {"Confirmed", "Contradicted", "Unclear"}
 VALID_DOMAINS = {
     "deployments",
@@ -76,3 +79,22 @@ def test_step06_statements_use_real_routes_and_clean_text() -> None:
     assert "/CustomerOrderServicesWeb/jaxrs/Product" in joined
     assert "/CustomerOrderServicesWeb/jaxrs/Category" in joined
     assert "product-price-updated" in joined
+
+
+def test_research_doc_resolves_pr196_coverage_status_conflict() -> None:
+    text = RESEARCH_DOC.read_text(encoding="utf-8")
+    assert "UnresolvedSymbolObservation" in text
+    assert "catalog-step-06-handoff" in text
+    assert '"unknown"' in text
+    assert "DomainCoverageStatus" in text
+
+
+def test_research_doc_distinguishes_absent_stage_component_and_fixes_exp03_step05() -> None:
+    text = RESEARCH_DOC.read_text(encoding="utf-8")
+    assert "component_absent_from_stage" in text
+    assert "component_not_loaded" in text
+
+    exp03_lines = [line for line in text.splitlines() if line.startswith("| **`EXP-03`**")]
+    assert len(exp03_lines) == 1
+    assert "Unclear or Contradicted" not in exp03_lines[0]
+    assert "| `Unclear`" in exp03_lines[0]
