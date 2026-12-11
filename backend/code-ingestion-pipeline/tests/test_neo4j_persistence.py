@@ -649,3 +649,253 @@ def test_associates_already_persisted_snapshot_preserving_existing_facts(databas
     assert [s["stage_id"] for s in loaded_ctx["stages"]] == ["step-06"]
     assert writer.load_entities(snapshot) == original.all_entities
     assert writer.load_relationships(snapshot) == original.all_relationships
+
+
+def test_associate_without_sources_preserves_metadata_and_cleans_unassigned_stage(database):
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    commit_sha = "a" * 40
+    original = handoff(snapshot, relationships=relationship_facts(snapshot))
+    sources = [
+        {
+            "repoId": "source-repo",
+            "origin": "legacy",
+            "stage": "step-05",
+            "commitSha": commit_sha,
+            "publicUrl": "https://example.test/org/source-repo",
+            "path": "src/Service.java",
+            "language": "java",
+            "sizeBytes": 120,
+            "contentSha256": "c" * 64,
+            "content": "\n".join(f"// line {i}" for i in range(1, 10)),
+        },
+        {
+            "repoId": "source-repo",
+            "origin": "legacy",
+            "stage": "step-05",
+            "commitSha": commit_sha,
+            "publicUrl": "https://example.test/org/source-repo",
+            "path": "Dockerfile",
+            "language": "dockerfile",
+            "sizeBytes": 20,
+            "contentSha256": "d" * 64,
+            "content": "FROM scratch\n",
+        },
+    ]
+    initial_ctx = build_graph_context(
+        snapshot_id=snapshot,
+        entities=original.all_entities,
+        relationships=original.all_relationships,
+        run_id=f"run-{snapshot}",
+        sources=sources,
+        stage_id="step-05",
+        ordinal=5,
+        umbrella_ref="refs/tags/step-05",
+        umbrella_commit_sha="b" * 40,
+        has_run_metadata=True,
+    )
+    writer.persist_handoff(original, context=initial_ctx)
+
+    associated = writer.associate_persisted_snapshot(
+        snapshot,
+        project_id=f"project-{snapshot}",
+        project_name="Associated Project",
+        stage_id="step-05",
+    )
+    assert associated.coverage.status == "partial"
+
+    loaded_ctx = writer.load_snapshot_context(snapshot)
+    assert [s["stage_key"] for s in loaded_ctx["stages"]] == [f"project-{snapshot}:step-05"]
+    assert loaded_ctx["stages"][0]["umbrella_ref"] == "refs/tags/step-05"
+    assert loaded_ctx["stages"][0]["umbrella_commit_sha"] == "b" * 40
+    assert loaded_ctx["snapshot"]["coverage_status"] == "partial"
+
+    comp_map = {c["component"]["repo_id"]: c for c in loaded_ctx["components"]}
+    src_comp = comp_map["source-repo"]
+    assert src_comp["component_state"]["origin"] == "legacy"
+    files_by_path = {f["path"]: f for f in src_comp["files"]}
+    assert files_by_path["src/Service.java"]["language"] == "java"
+    assert files_by_path["src/Service.java"]["size_bytes"] == 120
+    assert files_by_path["src/Service.java"]["extraction_status"] == "extracted"
+    assert files_by_path["Dockerfile"]["extraction_status"] == "unextracted"
+
+
+def test_multiple_stages_can_select_the_same_snapshot(database):
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    original = handoff(snapshot, relationships=relationship_facts(snapshot))
+    project_id = f"project-{snapshot}"
+
+    ctx_05 = build_graph_context(
+        snapshot_id=snapshot,
+        entities=original.all_entities,
+        relationships=original.all_relationships,
+        run_id=f"run-05-{snapshot}",
+        project_id=project_id,
+        stage_id="step-05",
+        ordinal=5,
+        has_run_metadata=True,
+    )
+    ctx_06 = build_graph_context(
+        snapshot_id=snapshot,
+        entities=original.all_entities,
+        relationships=original.all_relationships,
+        run_id=f"run-06-{snapshot}",
+        project_id=project_id,
+        stage_id="step-06",
+        ordinal=6,
+        has_run_metadata=True,
+    )
+    writer.persist_handoff(original, context=ctx_05)
+    writer.persist_handoff(original, context=ctx_06)
+
+    loaded_ctx = writer.load_snapshot_context(snapshot)
+    assert sorted(s["stage_id"] for s in loaded_ctx["stages"]) == ["step-05", "step-06"]
+    assert "stage_id" not in loaded_ctx["snapshot"]
+
+
+def test_persists_normalized_unresolved_file_declarations_and_shared_evidence(database):
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    commit_sha = "a" * 40
+    span = SourceSpan(
+        repo_id="source-repo",
+        path="src/Service.java",
+        commit_sha=commit_sha,
+        start_line=1,
+        end_line=10,
+    )
+    sym = SymbolObservationFact(
+        record_id=sha256(f"{snapshot}:sym".encode()).hexdigest(),
+        snapshot_id=snapshot,
+        observation_id="sym-1",
+        kind="class",
+        name="Service",
+        qualified_name="demo.Service",
+        repo_id="source-repo",
+        source_span=span,
+    )
+    unresolved = UnresolvedSymbolObservationFact(
+        record_id=sha256(f"{snapshot}:unres".encode()).hexdigest(),
+        snapshot_id=snapshot,
+        observation_id="unres-win",
+        kind="method",
+        name="helper",
+        qualified_name="demo.Service.helper",
+        repo_id="source-repo",
+        source_file=r"src\Service.java",
+    )
+    ext = ExternalSymbolObservationFact(
+        record_id=sha256(f"{snapshot}:ext".encode()).hexdigest(),
+        snapshot_id=snapshot,
+        observation_id="ext-1",
+        name="List",
+        qualified_name="java.util.List",
+    )
+    shared_ev = "ev-shared"
+    rel_a = RelationshipFact(
+        record_id=sha256(f"{snapshot}:rel-a".encode()).hexdigest(),
+        snapshot_id=snapshot,
+        relationship_type="CALLS",
+        source_observation_id="sym-1",
+        target_observation_id="ext-1",
+        evidence_ids=[shared_ev],
+    )
+    rel_b = RelationshipFact(
+        record_id=sha256(f"{snapshot}:rel-b".encode()).hexdigest(),
+        snapshot_id=snapshot,
+        relationship_type="REFERENCES",
+        source_observation_id="unres-win",
+        target_observation_id="ext-1",
+        evidence_ids=[shared_ev],
+    )
+    original = handoff(snapshot, entities=[sym, unresolved, ext], relationships=[rel_a, rel_b])
+    ctx = build_graph_context(
+        snapshot_id=snapshot,
+        entities=original.all_entities,
+        relationships=original.all_relationships,
+        sources=[{"repoId": "source-repo", "path": "src/Service.java", "commitSha": commit_sha}],
+    )
+    writer.persist_handoff(original, context=ctx)
+
+    decl_rows, _, _ = driver.execute_query(
+        "MATCH (f:File {snapshot_id: $snapshot, path: 'src/Service.java'})"
+        "-[:DECLARES]->(o:Observation) RETURN o.observation_id AS obs_id ORDER BY obs_id",
+        snapshot=snapshot,
+        database_="neo4j",
+    )
+    assert [row["obs_id"] for row in decl_rows] == ["sym-1", "unres-win"]
+
+    ev_rows, _, _ = driver.execute_query(
+        "MATCH (ev:Evidence {evidence_id: $ev_id})-[:EVIDENCES {snapshot_id: $snapshot}]->"
+        "(o:Observation) RETURN o.observation_id AS obs_id ORDER BY obs_id",
+        ev_id=shared_ev,
+        snapshot=snapshot,
+        database_="neo4j",
+    )
+    assert [row["obs_id"] for row in ev_rows] == ["sym-1", "unres-win"]
+
+
+def test_project_reassignment_cleans_old_project_and_unassigned_stages(database):
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    original = handoff(snapshot, relationships=relationship_facts(snapshot))
+    commit_sha = "a" * 40
+    proj_a = f"project-{snapshot}-a"
+    proj_b = f"project-{snapshot}-b"
+
+    try:
+        unassigned_ctx = build_graph_context(
+            snapshot_id=snapshot,
+            entities=original.all_entities,
+            relationships=original.all_relationships,
+            run_id=f"run-init-{snapshot}",
+            sources=[
+                {
+                    "repoId": "source-repo",
+                    "origin": "legacy",
+                    "path": "src/Service.java",
+                    "commitSha": commit_sha,
+                }
+            ],
+            stage_id="step-05",
+            has_run_metadata=True,
+        )
+        writer.persist_handoff(original, context=unassigned_ctx)
+
+        # Associate with proj_a first, then reassign to proj_b on step-06 and updated origin.
+        writer.associate_persisted_snapshot(snapshot, project_id=proj_a, stage_id="step-05")
+        writer.associate_persisted_snapshot(
+            snapshot,
+            project_id=proj_b,
+            project_name="Project B",
+            stage_id="step-06",
+            sources=[
+                {
+                    "repoId": "source-repo",
+                    "origin": "target",
+                    "path": "src/Service.java",
+                    "commitSha": commit_sha,
+                }
+            ],
+        )
+
+        loaded_ctx = writer.load_snapshot_context(snapshot)
+        assert loaded_ctx["project"] is not None
+        assert loaded_ctx["project"]["project_id"] == proj_b
+        assert [s["stage_key"] for s in loaded_ctx["stages"]] == [f"{proj_b}:step-06"]
+        comp_map = {c["component"]["repo_id"]: c for c in loaded_ctx["components"]}
+        assert comp_map["source-repo"]["component_state"]["origin"] == "target"
+        assert "project_id" not in comp_map["source-repo"]["component"]
+        reconciled_runs = [
+            r for r in loaded_ctx["extraction_runs"] if r["run_id"] == f"reconciled:{snapshot}"
+        ]
+        assert reconciled_runs[0]["status"] == "reconciled"
+    finally:
+        driver.execute_query(
+            "MATCH (p:Project) WHERE p.project_id IN $projects "
+            "OPTIONAL MATCH (p)-[:HAS_STAGE]->(st:Stage) "
+            "DETACH DELETE st, p",
+            projects=[proj_a, proj_b],
+            database_="neo4j",
+        )

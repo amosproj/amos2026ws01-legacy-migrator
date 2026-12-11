@@ -263,6 +263,10 @@ def test_catalog_handoff_persists_ownership_paths_and_supports_context_associati
     )
     assert associated.project is not None
     assert associated.project.project_id == "legacy-example-stages"
+    after_ctx = load_snapshot_context(snapshot_id)
+    assert [stage["stage_key"] for stage in after_ctx["stages"]] == [
+        f"legacy-example-stages:{STEP}"
+    ]
 
     uri = os.environ["NEO4J_QUERY_TEST_URI"]
     with GraphDatabase.driver(uri, auth=("neo4j", "change-this")) as driver:

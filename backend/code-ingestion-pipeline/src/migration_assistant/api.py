@@ -17,7 +17,10 @@ from migration_assistant.adapters.outbound.graphify_relationships import write_r
 from migration_assistant.adapters.outbound.neo4j import Neo4jPersistenceWriter
 from migration_assistant.adapters.outbound.pipeline_storage import LocalPipelineStorage
 from migration_assistant.adapters.outbound.relationship_handoff import read_relationship_handoff
-from migration_assistant.application.graph_context import build_context_from_handoff_dir
+from migration_assistant.application.graph_context import (
+    build_context_from_handoff_dir,
+    load_handoff_context_inputs,
+)
 from migration_assistant.application.pipeline import PipelineService
 from migration_assistant.domain.pipeline import (
     HandoffImportError,
@@ -89,8 +92,7 @@ def persist_handoff(
         ordinal=ordinal,
     )
     with _persistence_writer() as writer:
-        writer.persist_handoff(handoff)
-        writer.persist_context(context)
+        writer.persist_handoff(handoff, context=context)
     return handoff
 
 
@@ -111,48 +113,68 @@ def associate_snapshot_context(
     migration_role_overrides: Mapping[str, str] | None = None,
 ) -> GraphContext:
     """Associate an already-persisted snapshot in Neo4j with extended graph context."""
-    resolved_identity = snapshot_identity
-    resolved_sources: list[Mapping[str, Any] | SourceFile] = list(sources)
+    clean_snapshot_id = snapshot_id.strip()
+    if not clean_snapshot_id:
+        raise ValueError("snapshot_id must not be blank")
+
     if handoff_dir is not None:
-        identity_path = handoff_dir / "snapshot-identity.json"
-        if resolved_identity is None and identity_path.is_file():
-            resolved_identity = SnapshotIdentity.model_validate_json(
-                identity_path.read_text(encoding="utf-8")
-            )
-        sources_path = handoff_dir / "sources.jsonl"
-        if not resolved_sources and sources_path.is_file():
-            import json
-
-            resolved_sources = [
-                json.loads(line)
-                for line in sources_path.read_text(encoding="utf-8").splitlines()
-                if line.strip()
-            ]
-        context_path = handoff_dir / "graph-context.json"
-        if context_path.is_file():
-            saved = GraphContext.model_validate_json(context_path.read_text(encoding="utf-8"))
-            if project_id is None and saved.project is not None:
-                project_id = saved.project.project_id
-                project_name = project_name or saved.project.name
-                project_source = project_source or saved.project.source
-                project_public_url = project_public_url or saved.project.public_url
-            if stage_id is None and saved.stage is not None:
-                stage_id = saved.stage.stage_id
-                ordinal = ordinal if ordinal is not None else saved.stage.ordinal
-            if run_id is None:
-                run_id = saved.run_id
-
-    with _persistence_writer() as writer:
-        return writer.associate_persisted_snapshot(
-            snapshot_id,
+        inputs = load_handoff_context_inputs(
+            handoff_dir,
+            expected_snapshot_id=clean_snapshot_id,
             project_id=project_id,
             project_name=project_name,
             project_source=project_source,
             project_public_url=project_public_url,
             stage_id=stage_id,
             ordinal=ordinal,
-            snapshot_identity=resolved_identity,
-            sources=resolved_sources,
+            snapshot_identity=snapshot_identity,
+            sources=sources,
+            run_id=run_id,
+            origin_overrides=origin_overrides,
+            migration_role_overrides=migration_role_overrides,
+        )
+        with _persistence_writer() as writer:
+            return writer.associate_persisted_snapshot(
+                clean_snapshot_id,
+                project_id=inputs.project_id,
+                project_name=inputs.project_name,
+                project_source=inputs.project_source,
+                project_public_url=inputs.project_public_url,
+                stage_id=inputs.stage_id,
+                ordinal=inputs.ordinal,
+                umbrella_ref=inputs.umbrella_ref,
+                umbrella_commit_sha=inputs.umbrella_commit_sha,
+                snapshot_identity=inputs.snapshot_identity,
+                code_graphs=inputs.code_graphs,
+                sources=inputs.sources,
+                run_id=inputs.run_id,
+                failed_sources=inputs.failed_sources,
+                relationship_issue_count=inputs.relationship_issue_count,
+                handoff_issue_count=inputs.handoff_issue_count,
+                origin_overrides=inputs.origin_overrides,
+                migration_role_overrides=inputs.migration_role_overrides,
+                origin_fallbacks=inputs.origin_fallbacks,
+                migration_role_fallbacks=inputs.migration_role_fallbacks,
+                ref_overrides=inputs.ref_overrides,
+                public_url_overrides=inputs.public_url_overrides,
+                commit_overrides=inputs.commit_overrides,
+                skipped_file_count=inputs.skipped_file_count,
+                skipped_by_reason=inputs.skipped_by_reason,
+                loaded_by_language=inputs.loaded_by_language,
+                has_run_metadata=inputs.has_run_metadata,
+            )
+
+    with _persistence_writer() as writer:
+        return writer.associate_persisted_snapshot(
+            clean_snapshot_id,
+            project_id=project_id,
+            project_name=project_name,
+            project_source=project_source,
+            project_public_url=project_public_url,
+            stage_id=stage_id,
+            ordinal=ordinal,
+            snapshot_identity=snapshot_identity,
+            sources=sources,
             run_id=run_id,
             origin_overrides=origin_overrides,
             migration_role_overrides=migration_role_overrides,

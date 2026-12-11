@@ -6,7 +6,14 @@ import json
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from shared_contracts.source_span import COMMIT_SHA_PATTERN, SourceSpan
@@ -758,6 +765,20 @@ class ExtractionCoverage(_ContractModel):
     uncovered_files: dict[str, list[str]] = Field(default_factory=dict)
 
 
+def _require_non_blank(value: str) -> str:
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("must not be empty")
+    return stripped
+
+
+def _strip_optional(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
 class ProjectContext(_ContractModel):
     """System-level project identity when explicitly known."""
 
@@ -765,6 +786,16 @@ class ProjectContext(_ContractModel):
     name: str | None = None
     source: str | None = None
     public_url: str | None = None
+
+    @field_validator("project_id")
+    @classmethod
+    def _validate_project_id(cls, value: str) -> str:
+        return _require_non_blank(value)
+
+    @field_validator("name", "source", "public_url")
+    @classmethod
+    def _validate_optional_fields(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
 
 
 class StageContext(_ContractModel):
@@ -777,6 +808,16 @@ class StageContext(_ContractModel):
     ordinal: int | None = Field(default=None, ge=1)
     umbrella_ref: str | None = None
     umbrella_commit_sha: str | None = Field(default=None, pattern=COMMIT_SHA_PATTERN)
+
+    @field_validator("stage_key", "stage_id", "step_id")
+    @classmethod
+    def _validate_required_ids(cls, value: str) -> str:
+        return _require_non_blank(value)
+
+    @field_validator("project_id", "umbrella_ref")
+    @classmethod
+    def _validate_optional_fields(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
 
 
 class ComponentContext(_ContractModel):
@@ -812,6 +853,7 @@ class FileContext(_ContractModel):
     github_url: str | None = None
     extraction_status: Literal["extracted", "unextracted", "observed_only"]
     symbol_count: int = Field(default=0, ge=0)
+    declared_observation_ids: list[str] = Field(default_factory=list)
     source_span: SourceSpan | None = None
 
 
@@ -833,6 +875,7 @@ class EvidenceContext(_ContractModel):
     file_ids: list[str] = Field(default_factory=list)
     component_repo_ids: list[str] = Field(default_factory=list)
     relationship_record_ids: list[str] = Field(default_factory=list)
+    relationship_source_observation_ids: list[str] = Field(default_factory=list)
 
 
 class CodeGraphContext(_ContractModel):

@@ -77,6 +77,7 @@ def _execute(args: argparse.Namespace, action: Callable[[argparse.Namespace], No
         DriverError,
         Neo4jError,
         OSError,
+        ValueError,
         KeyboardInterrupt,
     ) as error:
         if args.verbose:
@@ -92,13 +93,22 @@ def _execute(args: argparse.Namespace, action: Callable[[argparse.Namespace], No
     return 0
 
 
+def _non_blank(value: str | None, option: str) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        raise ConfigError(f"Option '{option}' must not be empty")
+    return stripped
+
+
 def _persist_from_handoff(args: argparse.Namespace) -> None:
     try:
         handoff = persist_handoff(
             args.handoff_dir,
-            project_id=args.project_id,
-            project_name=args.project_name,
-            stage_id=args.stage,
+            project_id=_non_blank(args.project_id, "--project-id"),
+            project_name=_non_blank(args.project_name, "--project-name"),
+            stage_id=_non_blank(args.stage, "--stage"),
         )
     except HandoffImportError as error:
         _print_import_issues(error.issues)
@@ -111,12 +121,14 @@ def _persist_from_handoff(args: argparse.Namespace) -> None:
 
 
 def _associate_context(args: argparse.Namespace) -> None:
+    snapshot_id = _non_blank(args.snapshot_id, "--snapshot-id")
+    assert snapshot_id is not None
     context = associate_snapshot_context(
-        args.snapshot_id,
+        snapshot_id,
         handoff_dir=args.handoff_dir,
-        project_id=args.project_id,
-        project_name=args.project_name,
-        stage_id=args.stage,
+        project_id=_non_blank(args.project_id, "--project-id"),
+        project_name=_non_blank(args.project_name, "--project-name"),
+        stage_id=_non_blank(args.stage, "--stage"),
     )
     print(
         f"Success. Associated context for snapshot {context.snapshot_id}: "

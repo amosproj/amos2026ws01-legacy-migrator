@@ -6,6 +6,7 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -119,20 +120,32 @@ def build_graph_context(
     project_public_url: str | None = None,
     stage_id: str | None = None,
     ordinal: int | None = None,
+    umbrella_ref: str | None = None,
+    umbrella_commit_sha: str | None = None,
     failed_sources: Mapping[str, Sequence[str]] | None = None,
     relationship_issue_count: int = 0,
     handoff_issue_count: int = 0,
     origin_overrides: Mapping[str, str] | None = None,
     migration_role_overrides: Mapping[str, str] | None = None,
+    origin_fallbacks: Mapping[str, str] | None = None,
+    migration_role_fallbacks: Mapping[str, str] | None = None,
+    ref_overrides: Mapping[str, str] | None = None,
+    public_url_overrides: Mapping[str, str] | None = None,
+    commit_overrides: Mapping[str, str] | None = None,
+    skipped_file_count: int | None = None,
+    skipped_by_reason: Mapping[str, int] | None = None,
+    loaded_by_language: Mapping[str, int] | None = None,
     has_run_metadata: bool | None = None,
 ) -> GraphContext:
     """Assemble explicit project, stage, component, file, and evidence context."""
     missing_context: set[str] = set()
+    clean_project_id = project_id.strip() if project_id and project_id.strip() else None
+    clean_stage_id = stage_id.strip() if stage_id and stage_id.strip() else None
 
     project: ProjectContext | None = None
-    if project_id:
+    if clean_project_id:
         project = ProjectContext(
-            project_id=project_id,
+            project_id=clean_project_id,
             name=project_name,
             source=project_source,
             public_url=project_public_url,
@@ -159,7 +172,7 @@ def build_graph_context(
         for row in source_rows
         if isinstance(row.get("stage"), str) and row["stage"].strip()
     }
-    resolved_stage_id = stage_id or (checkout.stage if checkout is not None else None)
+    resolved_stage_id = clean_stage_id or (checkout.stage if checkout is not None else None)
     if resolved_stage_id is None and len(source_stages) == 1:
         resolved_stage_id = next(iter(source_stages))
 
@@ -176,8 +189,11 @@ def build_graph_context(
             step_id=resolved_stage_id,
             project_id=project.project_id if project is not None else None,
             ordinal=ordinal,
-            umbrella_ref=checkout.umbrella_ref if checkout is not None else None,
-            umbrella_commit_sha=checkout.umbrella_commit_sha if checkout is not None else None,
+            umbrella_ref=umbrella_ref or (checkout.umbrella_ref if checkout is not None else None),
+            umbrella_commit_sha=(
+                umbrella_commit_sha
+                or (checkout.umbrella_commit_sha if checkout is not None else None)
+            ),
         )
     else:
         missing_context.add("stage")
@@ -234,6 +250,33 @@ def build_graph_context(
         elif isinstance(fact, UnresolvedSymbolObservationFact) and fact.repo_id:
             all_repos.add(fact.repo_id)
 
+    for repo_id, commit_sha in (commit_overrides or {}).items():
+        if commit_sha:
+            all_repos.add(repo_id)
+            commits_by_repo.setdefault(repo_id, commit_sha)
+
+    for repo_id, ref in (ref_overrides or {}).items():
+        if ref:
+            all_repos.add(repo_id)
+            refs_by_repo.setdefault(repo_id, ref)
+
+    for repo_id, public_url in (public_url_overrides or {}).items():
+        if public_url:
+            all_repos.add(repo_id)
+            public_urls_by_repo.setdefault(repo_id, public_url.rstrip("/"))
+
+    for repo_id, origin in (origin_fallbacks or {}).items():
+        if origin in ("legacy", "target"):
+            all_repos.add(repo_id)
+            origins_by_repo.setdefault(repo_id, cast(Literal["legacy", "target"], origin))
+
+    for repo_id, role in (migration_role_fallbacks or {}).items():
+        if role in ("legacy", "target", "transition", "unknown"):
+            all_repos.add(repo_id)
+            roles_by_repo.setdefault(
+                repo_id, cast(Literal["legacy", "target", "transition", "unknown"], role)
+            )
+
     for repo_id, origin in (origin_overrides or {}).items():
         if origin in ("legacy", "target"):
             all_repos.add(repo_id)
@@ -284,7 +327,7 @@ def build_graph_context(
     files_by_key: dict[tuple[str, str], FileContext] = {}
     selected_paths_by_repo: dict[str, set[str]] = defaultdict(set)
     covered_paths_by_repo: dict[str, set[str]] = defaultdict(set)
-    uncovered_files_by_repo: dict[str, list[str]] = defaultdict(list)
+    uncovered_paths_by_repo: dict[str, set[str]] = defaultdict(set)
 
     for row in source_rows:
         repo_id = str(row["repoId"])
@@ -295,21 +338,28 @@ def build_graph_context(
         extracted = bool(obs_by_file.get(file_key))
         if extracted:
             covered_paths_by_repo[repo_id].add(path)
+            uncovered_paths_by_repo[repo_id].discard(path)
         else:
-            uncovered_files_by_repo[repo_id].append(path)
-        content = row.get("content")
-        line_count = len(source_lines(content)) if isinstance(content, str) else 0
-        span = (
-            SourceSpan(
-                repo_id=repo_id,
-                path=path,
-                commit_sha=commit_sha,
-                start_line=1,
-                end_line=line_count,
+            uncovered_paths_by_repo[repo_id].add(path)
+        raw_span = row.get("sourceSpan")
+        if isinstance(raw_span, SourceSpan):
+            span = raw_span
+        elif isinstance(raw_span, Mapping):
+            span = SourceSpan.model_validate(raw_span)
+        else:
+            content = row.get("content")
+            line_count = len(source_lines(content)) if isinstance(content, str) else 0
+            span = (
+                SourceSpan(
+                    repo_id=repo_id,
+                    path=path,
+                    commit_sha=commit_sha,
+                    start_line=1,
+                    end_line=line_count,
+                )
+                if commit_sha and line_count >= 1
+                else None
             )
-            if commit_sha and line_count >= 1
-            else None
-        )
         public_url = (
             str(row["publicUrl"]).rstrip("/")
             if row.get("publicUrl")
@@ -318,6 +368,9 @@ def build_graph_context(
         github_url = row.get("githubUrl")
         if not github_url and public_url and commit_sha:
             github_url = f"{public_url}/blob/{commit_sha}/{path}"
+        declared_ids = sorted(
+            {obs.observation_id for obs in non_file_obs_by_file.get(file_key, ())}
+        )
         files_by_key[file_key] = FileContext(
             file_id=compute_file_id(snapshot_id, repo_id, path),
             repo_id=repo_id,
@@ -330,7 +383,8 @@ def build_graph_context(
             public_url=public_url,
             github_url=str(github_url) if github_url else None,
             extraction_status="extracted" if extracted else "unextracted",
-            symbol_count=len(non_file_obs_by_file.get(file_key, ())),
+            symbol_count=len(declared_ids),
+            declared_observation_ids=declared_ids,
             source_span=span,
         )
 
@@ -356,6 +410,9 @@ def build_graph_context(
             else None
         )
         public_url = public_urls_by_repo.get(repo_id)
+        declared_ids = sorted(
+            {obs.observation_id for obs in non_file_obs_by_file.get(file_key, ())}
+        )
         files_by_key[file_key] = FileContext(
             file_id=compute_file_id(snapshot_id, repo_id, path),
             repo_id=repo_id,
@@ -367,7 +424,8 @@ def build_graph_context(
                 f"{public_url}/blob/{commit_sha}/{path}" if public_url and commit_sha else None
             ),
             extraction_status="observed_only",
-            symbol_count=len(non_file_obs_by_file.get(file_key, ())),
+            symbol_count=len(declared_ids),
+            declared_observation_ids=declared_ids,
             source_span=span,
         )
 
@@ -424,7 +482,7 @@ def build_graph_context(
     for repo_id in sorted(all_repos):
         selected = selected_paths_by_repo.get(repo_id)
         covered = covered_paths_by_repo.get(repo_id, set())
-        uncovered = sorted(uncovered_files_by_repo.get(repo_id, ()))
+        uncovered = sorted(uncovered_paths_by_repo.get(repo_id, ()))
         comp_missing: list[str] = []
         if repo_id not in commits_by_repo:
             comp_missing.append("commit_sha")
@@ -482,6 +540,7 @@ def build_graph_context(
         file_ids: Iterable[str] = (),
         component_repo_ids: Iterable[str] = (),
         relationship_record_ids: Iterable[str] = (),
+        relationship_source_observation_ids: Iterable[str] = (),
     ) -> None:
         existing = evidences.get(evidence_id)
         if existing is None:
@@ -501,6 +560,9 @@ def build_graph_context(
                 file_ids=_merge_unique([], file_ids),
                 component_repo_ids=_merge_unique([], component_repo_ids),
                 relationship_record_ids=_merge_unique([], relationship_record_ids),
+                relationship_source_observation_ids=_merge_unique(
+                    [], relationship_source_observation_ids
+                ),
             )
         else:
             evidences[evidence_id] = existing.model_copy(
@@ -519,6 +581,10 @@ def build_graph_context(
                     ),
                     "relationship_record_ids": _merge_unique(
                         existing.relationship_record_ids, relationship_record_ids
+                    ),
+                    "relationship_source_observation_ids": _merge_unique(
+                        existing.relationship_source_observation_ids,
+                        relationship_source_observation_ids,
                     ),
                 }
             )
@@ -602,46 +668,63 @@ def build_graph_context(
                 ),
                 file_ids=[file_ctx.file_id] if file_ctx else (),
                 relationship_record_ids=[rel.record_id],
+                relationship_source_observation_ids=[rel.source_observation_id],
             )
+    for rel in relationships.values():
         for ev_id in rel.evidence_ids:
-            if ev_id not in evidences:
-                add_evidence(
-                    evidence_id=ev_id,
-                    kind="reference",
-                    locator=ev_id,
-                    relationship_record_ids=[rel.record_id],
-                )
+            add_evidence(
+                evidence_id=ev_id,
+                kind="reference",
+                locator=ev_id,
+                relationship_record_ids=[rel.record_id],
+                relationship_source_observation_ids=[rel.source_observation_id],
+            )
 
     # Coverage summary
-    selected_file_count = len(source_rows) if source_rows else None
+    selected_file_count = (
+        sum(len(paths) for paths in selected_paths_by_repo.values())
+        if selected_paths_by_repo
+        else None
+    )
     covered_file_count = sum(len(paths) for paths in covered_paths_by_repo.values())
     uncovered_file_count = (
-        sum(len(paths) for paths in uncovered_files_by_repo.values())
+        sum(len(paths) for paths in uncovered_paths_by_repo.values())
         if selected_file_count is not None
         else None
     )
-    skipped_file_count = load_result.counts.skipped if load_result is not None else None
-    loaded_by_language: dict[str, int] = {}
+    effective_skipped_count = (
+        load_result.counts.skipped if load_result is not None else skipped_file_count
+    )
+    effective_loaded_by_language: dict[str, int] = {}
     if load_result is not None:
-        loaded_by_language = dict(load_result.counts.loaded_by_language)
-    elif source_rows:
+        effective_loaded_by_language = dict(load_result.counts.loaded_by_language)
+    elif selected_paths_by_repo:
         counts_by_lang: dict[str, int] = defaultdict(int)
-        for row in source_rows:
-            lang = str(row.get("language") or "unknown")
-            counts_by_lang[lang] += 1
-        loaded_by_language = dict(sorted(counts_by_lang.items()))
+        for repo_id, paths in selected_paths_by_repo.items():
+            for path in paths:
+                lang = files_by_key[(repo_id, path)].language or "unknown"
+                counts_by_lang[lang] += 1
+        effective_loaded_by_language = dict(sorted(counts_by_lang.items()))
+    elif loaded_by_language:
+        effective_loaded_by_language = dict(sorted(loaded_by_language.items()))
 
-    skipped_by_reason = dict(load_result.counts.skipped_by_reason) if load_result else {}
+    effective_skipped_by_reason = (
+        dict(load_result.counts.skipped_by_reason)
+        if load_result is not None
+        else dict(skipped_by_reason or {})
+    )
 
     if selected_file_count is None:
         coverage_status: CoverageStatus = "unknown"
     elif (
-        uncovered_file_count == 0
+        bool(components)
+        and all(comp.coverage_status == "complete" for comp in components)
+        and uncovered_file_count == 0
         and not normalized_failed
         and unresolved_count == 0
         and relationship_issue_count == 0
         and handoff_issue_count == 0
-        and (skipped_file_count or 0) == 0
+        and (effective_skipped_count or 0) == 0
     ):
         coverage_status = "complete"
     else:
@@ -652,7 +735,7 @@ def build_graph_context(
         selected_file_count=selected_file_count,
         covered_file_count=covered_file_count,
         uncovered_file_count=uncovered_file_count,
-        skipped_file_count=skipped_file_count,
+        skipped_file_count=effective_skipped_count,
         entity_count=len(entities),
         symbol_count=symbol_count,
         external_symbol_count=external_count,
@@ -660,12 +743,12 @@ def build_graph_context(
         relationship_count=len(relationships),
         relationship_issue_count=relationship_issue_count,
         handoff_issue_count=handoff_issue_count,
-        loaded_by_language=loaded_by_language,
-        skipped_by_reason=skipped_by_reason,
+        loaded_by_language=effective_loaded_by_language,
+        skipped_by_reason=effective_skipped_by_reason,
         failed_sources=normalized_failed,
         uncovered_files={
             repo_id: sorted(paths)
-            for repo_id, paths in sorted(uncovered_files_by_repo.items())
+            for repo_id, paths in sorted(uncovered_paths_by_repo.items())
             if paths
         },
     )
@@ -713,6 +796,240 @@ def _read_jsonl_dicts(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _first_jsonl_snapshot_id(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            parsed = json.loads(line)
+            if isinstance(parsed, Mapping) and isinstance(parsed.get("snapshotId"), str):
+                return parsed["snapshotId"]
+            return None
+    return None
+
+
+@dataclass(frozen=True)
+class HandoffContextInputs:
+    """Validated context inputs loaded from a run/handoff directory."""
+
+    snapshot_identity: SnapshotIdentity | None
+    code_graphs: list[CodeGraphRecord | CodeGraphContext]
+    sources: Sequence[Mapping[str, Any] | SourceFile]
+    project_id: str | None
+    project_name: str | None
+    project_source: str | None
+    project_public_url: str | None
+    stage_id: str | None
+    ordinal: int | None
+    umbrella_ref: str | None
+    umbrella_commit_sha: str | None
+    failed_sources: dict[str, list[str]]
+    relationship_issue_count: int
+    handoff_issue_count: int
+    run_id: str
+    origin_overrides: Mapping[str, str]
+    migration_role_overrides: Mapping[str, str]
+    origin_fallbacks: Mapping[str, str]
+    migration_role_fallbacks: Mapping[str, str]
+    ref_overrides: dict[str, str]
+    public_url_overrides: dict[str, str]
+    commit_overrides: dict[str, str]
+    skipped_file_count: int | None
+    skipped_by_reason: dict[str, int]
+    loaded_by_language: dict[str, int]
+    has_run_metadata: bool
+
+
+def load_handoff_context_inputs(
+    directory: Path,
+    *,
+    expected_snapshot_id: str | None = None,
+    project_id: str | None = None,
+    project_name: str | None = None,
+    project_source: str | None = None,
+    project_public_url: str | None = None,
+    stage_id: str | None = None,
+    ordinal: int | None = None,
+    snapshot_identity: SnapshotIdentity | None = None,
+    sources: Sequence[Mapping[str, Any] | SourceFile] = (),
+    run_id: str | None = None,
+    origin_overrides: Mapping[str, str] | None = None,
+    migration_role_overrides: Mapping[str, str] | None = None,
+) -> HandoffContextInputs:
+    """Load and validate saved run/handoff artifacts for context construction."""
+    if not directory.is_dir():
+        raise ValueError(f"Handoff directory does not exist: {directory}")
+
+    saved_context_path = directory / "graph-context.json"
+    saved_context: GraphContext | None = None
+    if saved_context_path.is_file():
+        saved_context = GraphContext.model_validate_json(
+            saved_context_path.read_text(encoding="utf-8")
+        )
+
+    identity_path = directory / "snapshot-identity.json"
+    resolved_identity = (
+        snapshot_identity
+        if snapshot_identity is not None
+        else (
+            SnapshotIdentity.model_validate_json(identity_path.read_text(encoding="utf-8"))
+            if identity_path.is_file()
+            else (saved_context.snapshot_identity if saved_context else None)
+        )
+    )
+
+    if expected_snapshot_id is not None:
+        if resolved_identity is not None and resolved_identity.snapshot_id != expected_snapshot_id:
+            raise ValueError(
+                f"Handoff directory {directory} snapshot_identity {resolved_identity.snapshot_id} "
+                f"does not match expected snapshot {expected_snapshot_id}"
+            )
+        if saved_context is not None and saved_context.snapshot_id != expected_snapshot_id:
+            raise ValueError(
+                f"Handoff directory {directory} graph-context snapshot {saved_context.snapshot_id} "
+                f"does not match expected snapshot {expected_snapshot_id}"
+            )
+        if resolved_identity is None and saved_context is None:
+            entities_snapshot = _first_jsonl_snapshot_id(directory / "entities.jsonl")
+            if entities_snapshot is not None and entities_snapshot != expected_snapshot_id:
+                raise ValueError(
+                    f"Handoff directory {directory} entities snapshot {entities_snapshot} "
+                    f"does not match expected snapshot {expected_snapshot_id}"
+                )
+
+    resolved_sources: Sequence[Mapping[str, Any] | SourceFile] = (
+        list(sources) if sources else _read_jsonl_dicts(directory / "sources.jsonl")
+    )
+    code_graphs_path = directory / "code-graphs.jsonl"
+    code_graphs: list[CodeGraphRecord | CodeGraphContext] = (
+        [CodeGraphRecord.model_validate(row) for row in _read_jsonl_dicts(code_graphs_path)]
+        if code_graphs_path.is_file()
+        else (list(saved_context.code_graphs) if saved_context else [])
+    )
+
+    issues_path = directory / "relationship-issues.jsonl"
+    relationship_issue_count = (
+        len(_read_jsonl_dicts(issues_path))
+        if issues_path.is_file()
+        else (saved_context.coverage.relationship_issue_count if saved_context else 0)
+    )
+
+    failed_sources: dict[str, list[str]] = {}
+    graphs_dir = directory / "graphs"
+    if graphs_dir.is_dir():
+        for coverage_file in sorted(graphs_dir.glob("*/extraction-coverage.json")):
+            repo_id = coverage_file.parent.name
+            data = json.loads(coverage_file.read_text(encoding="utf-8"))
+            if failed := data.get("failedSources"):
+                failed_sources[repo_id] = list(failed)
+    elif saved_context is not None and saved_context.coverage.failed_sources:
+        failed_sources = dict(saved_context.coverage.failed_sources)
+
+    clean_project_id = project_id.strip() if project_id and project_id.strip() else None
+    saved_project = saved_context.project if saved_context else None
+    resolved_project_id = clean_project_id or (saved_project.project_id if saved_project else None)
+    same_project = saved_project is not None and (
+        clean_project_id is None or clean_project_id == saved_project.project_id
+    )
+    resolved_project_name = project_name or (
+        saved_project.name if same_project and saved_project else None
+    )
+    resolved_project_source = project_source or (
+        saved_project.source if same_project and saved_project else None
+    )
+    resolved_project_url = project_public_url or (
+        saved_project.public_url if same_project and saved_project else None
+    )
+
+    clean_stage_id = stage_id.strip() if stage_id and stage_id.strip() else None
+    saved_stage = saved_context.stage if saved_context else None
+    resolved_stage_id = clean_stage_id or (saved_stage.stage_id if saved_stage else None)
+    same_stage = saved_stage is not None and (
+        clean_stage_id is None or clean_stage_id == saved_stage.stage_id
+    )
+    resolved_ordinal = (
+        ordinal
+        if ordinal is not None
+        else (saved_stage.ordinal if same_stage and saved_stage else None)
+    )
+    resolved_umbrella_ref = saved_stage.umbrella_ref if same_stage and saved_stage else None
+    resolved_umbrella_commit_sha = (
+        saved_stage.umbrella_commit_sha if same_stage and saved_stage else None
+    )
+
+    saved_origins = (
+        {comp.repo_id: comp.origin for comp in saved_context.components if comp.origin}
+        if saved_context is not None
+        else {}
+    )
+    saved_roles = (
+        {
+            comp.repo_id: comp.migration_role
+            for comp in saved_context.components
+            if comp.migration_role
+        }
+        if saved_context is not None
+        else {}
+    )
+    explicit_origins = dict(origin_overrides) if origin_overrides else {}
+    explicit_roles = dict(migration_role_overrides) if migration_role_overrides else {}
+    ref_overrides = (
+        {comp.repo_id: comp.ref for comp in saved_context.components if comp.ref}
+        if saved_context is not None
+        else {}
+    )
+    public_url_overrides = (
+        {comp.repo_id: comp.public_url for comp in saved_context.components if comp.public_url}
+        if saved_context is not None
+        else {}
+    )
+    commit_overrides = (
+        {comp.repo_id: comp.commit_sha for comp in saved_context.components if comp.commit_sha}
+        if saved_context is not None
+        else {}
+    )
+
+    resolved_run_id = run_id or (saved_context.run_id if saved_context else directory.name)
+    has_run_metadata = (
+        "extraction_run_metadata" not in saved_context.missing_context
+        if saved_context is not None
+        else False
+    )
+    skipped_file_count = saved_context.coverage.skipped_file_count if saved_context else None
+    skipped_by_reason = dict(saved_context.coverage.skipped_by_reason) if saved_context else {}
+    loaded_by_language = dict(saved_context.coverage.loaded_by_language) if saved_context else {}
+    handoff_issue_count = saved_context.coverage.handoff_issue_count if saved_context else 0
+
+    return HandoffContextInputs(
+        snapshot_identity=resolved_identity,
+        code_graphs=code_graphs,
+        sources=resolved_sources,
+        project_id=resolved_project_id,
+        project_name=resolved_project_name,
+        project_source=resolved_project_source,
+        project_public_url=resolved_project_url,
+        stage_id=resolved_stage_id,
+        ordinal=resolved_ordinal,
+        umbrella_ref=resolved_umbrella_ref,
+        umbrella_commit_sha=resolved_umbrella_commit_sha,
+        failed_sources=failed_sources,
+        relationship_issue_count=relationship_issue_count,
+        handoff_issue_count=handoff_issue_count,
+        run_id=resolved_run_id,
+        origin_overrides=explicit_origins,
+        migration_role_overrides=explicit_roles,
+        origin_fallbacks=saved_origins,
+        migration_role_fallbacks=saved_roles,
+        ref_overrides=ref_overrides,
+        public_url_overrides=public_url_overrides,
+        commit_overrides=commit_overrides,
+        skipped_file_count=skipped_file_count,
+        skipped_by_reason=skipped_by_reason,
+        loaded_by_language=loaded_by_language,
+        has_run_metadata=has_run_metadata,
+    )
+
+
 def build_context_from_handoff_dir(
     directory: Path,
     handoff: RelationshipHandoffResult,
@@ -727,78 +1044,46 @@ def build_context_from_handoff_dir(
     migration_role_overrides: Mapping[str, str] | None = None,
 ) -> GraphContext:
     """Build ``GraphContext`` from artifacts saved in a run/handoff folder."""
-    saved_context_path = directory / "graph-context.json"
-    saved_context: GraphContext | None = None
-    if saved_context_path.is_file():
-        saved_context = GraphContext.model_validate_json(
-            saved_context_path.read_text(encoding="utf-8")
-        )
-
-    identity_path = directory / "snapshot-identity.json"
-    snapshot_identity = (
-        SnapshotIdentity.model_validate_json(identity_path.read_text(encoding="utf-8"))
-        if identity_path.is_file()
-        else (saved_context.snapshot_identity if saved_context else None)
+    inputs = load_handoff_context_inputs(
+        directory,
+        expected_snapshot_id=handoff.snapshot_id,
+        project_id=project_id,
+        project_name=project_name,
+        project_source=project_source,
+        project_public_url=project_public_url,
+        stage_id=stage_id,
+        ordinal=ordinal,
+        origin_overrides=origin_overrides,
+        migration_role_overrides=migration_role_overrides,
     )
-
-    sources = _read_jsonl_dicts(directory / "sources.jsonl")
-    code_graphs = [
-        CodeGraphRecord.model_validate(row)
-        for row in _read_jsonl_dicts(directory / "code-graphs.jsonl")
-    ]
-    relationship_issues = _read_jsonl_dicts(directory / "relationship-issues.jsonl")
-
-    failed_sources: dict[str, list[str]] = {}
-    graphs_dir = directory / "graphs"
-    if graphs_dir.is_dir():
-        for coverage_file in sorted(graphs_dir.glob("*/extraction-coverage.json")):
-            repo_id = coverage_file.parent.name
-            data = json.loads(coverage_file.read_text(encoding="utf-8"))
-            if failed := data.get("failedSources"):
-                failed_sources[repo_id] = list(failed)
-    elif saved_context is not None and saved_context.coverage.failed_sources:
-        failed_sources = dict(saved_context.coverage.failed_sources)
-
-    resolved_project_id = project_id or (
-        saved_context.project.project_id if saved_context and saved_context.project else None
-    )
-    resolved_project_name = project_name or (
-        saved_context.project.name if saved_context and saved_context.project else None
-    )
-    resolved_project_source = project_source or (
-        saved_context.project.source if saved_context and saved_context.project else None
-    )
-    resolved_project_url = project_public_url or (
-        saved_context.project.public_url if saved_context and saved_context.project else None
-    )
-    resolved_stage_id = stage_id or (
-        saved_context.stage.stage_id if saved_context and saved_context.stage else None
-    )
-    resolved_ordinal = (
-        ordinal
-        if ordinal is not None
-        else (saved_context.stage.ordinal if saved_context and saved_context.stage else None)
-    )
-    resolved_run_id = saved_context.run_id if saved_context else directory.name
-
     return build_graph_context(
         snapshot_id=handoff.snapshot_id,
         entities=handoff.all_entities,
         relationships=handoff.all_relationships,
-        run_id=resolved_run_id,
-        snapshot_identity=snapshot_identity,
-        code_graphs=code_graphs,
-        sources=sources,
-        project_id=resolved_project_id,
-        project_name=resolved_project_name,
-        project_source=resolved_project_source,
-        project_public_url=resolved_project_url,
-        stage_id=resolved_stage_id,
-        ordinal=resolved_ordinal,
-        failed_sources=failed_sources,
-        relationship_issue_count=len(relationship_issues),
+        run_id=inputs.run_id,
+        snapshot_identity=inputs.snapshot_identity,
+        code_graphs=inputs.code_graphs,
+        sources=inputs.sources,
+        project_id=inputs.project_id,
+        project_name=inputs.project_name,
+        project_source=inputs.project_source,
+        project_public_url=inputs.project_public_url,
+        stage_id=inputs.stage_id,
+        ordinal=inputs.ordinal,
+        umbrella_ref=inputs.umbrella_ref,
+        umbrella_commit_sha=inputs.umbrella_commit_sha,
+        failed_sources=inputs.failed_sources,
+        relationship_issue_count=inputs.relationship_issue_count,
         handoff_issue_count=len(handoff.issues),
-        origin_overrides=origin_overrides,
-        migration_role_overrides=migration_role_overrides,
-        has_run_metadata=saved_context is not None,
+        origin_overrides=inputs.origin_overrides,
+        migration_role_overrides=inputs.migration_role_overrides,
+        origin_fallbacks=inputs.origin_fallbacks,
+        migration_role_fallbacks=inputs.migration_role_fallbacks,
+        ref_overrides=inputs.ref_overrides,
+        public_url_overrides=inputs.public_url_overrides,
+        commit_overrides=inputs.commit_overrides,
+        skipped_file_count=inputs.skipped_file_count,
+        skipped_by_reason=inputs.skipped_by_reason,
+        loaded_by_language=inputs.loaded_by_language,
+        has_run_metadata=inputs.has_run_metadata,
     )

@@ -923,6 +923,13 @@
           },
           "title": "Relationshiprecordids",
           "type": "array"
+        },
+        "relationshipSourceObservationIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Relationshipsourceobservationids",
+          "type": "array"
         }
       },
       "required": [
@@ -1290,6 +1297,13 @@
           "minimum": 0,
           "title": "Symbolcount",
           "type": "integer"
+        },
+        "declaredObservationIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Declaredobservationids",
+          "type": "array"
         },
         "sourceSpan": {
           "anyOf": [
