@@ -28,7 +28,7 @@ Ingestion pipeline (including the reference loader): see the [setup guide](backe
 |---|---|
 | [`frontend/`](frontend/) | React/TypeScript chat and comparison UI ([README](frontend/README.md)) |
 | [`backend/app/`](backend/app/) | FastAPI backend: chat, source fragments, stage comparison ([README](backend/README.md)) |
-| [`backend/code-ingestion-pipeline/`](backend/code-ingestion-pipeline/) | Ingestion package `migration_assistant` with the `ingest` and `persist-handoff` commands ([README](backend/code-ingestion-pipeline/README.md)) |
+| [`backend/code-ingestion-pipeline/`](backend/code-ingestion-pipeline/) | Ingestion package `migration_assistant` with the `ingest`, `persist-handoff`, and `associate-context` commands ([README](backend/code-ingestion-pipeline/README.md)) |
 | [`backend/shared_contracts/`](backend/shared_contracts/) | Data contracts shared by ingestion and backend (`SourceSpan`, records, node and relationship types) |
 | [`run-tester.sh`](run-tester.sh) / [`run-tester.ps1`](run-tester.ps1) | One-command tester start on Linux/macOS / Windows ([setup](SETUP.md)) |
 | [`frontend/start.sh`](frontend/start.sh) | Frontend development launcher |

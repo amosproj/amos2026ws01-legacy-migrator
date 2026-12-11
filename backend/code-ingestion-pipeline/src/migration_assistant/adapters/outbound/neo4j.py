@@ -1,112 +1,157 @@
-"""Persist observation and relationship facts and reconstruct them on read."""
+"""Facade coordinating observation, relationship, and extended graph context persistence."""
 
-import json
-from hashlib import sha256
-from typing import Any, LiteralString, cast
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any, LiteralString
 
 from neo4j import Driver, ManagedTransaction
 
+from migration_assistant.adapters.outbound.neo4j_context import (
+    associate_persisted_snapshot,
+    delete_snapshot_context,
+    merge_context_tx,
+    persist_context,
+    prepare_context_payload,
+    read_snapshot_context,
+    resolve_context,
+)
+from migration_assistant.adapters.outbound.neo4j_models import ALL_CORE_CONSTRAINTS
+from migration_assistant.adapters.outbound.neo4j_observations import (
+    EntityFact,
+    delete_snapshot_observations,
+    group_entities,
+    load_entities,
+    load_relationships,
+    prepare_relationships,
+    write_snapshot_observations,
+)
+from migration_assistant.adapters.outbound.neo4j_store import Neo4jGraphStore
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
+from migration_assistant.domain.sources import SourceFile
 from shared_contracts.records import (
-    ExternalSymbolObservationFact,
+    CodeGraphContext,
+    CodeGraphRecord,
+    GraphContext,
     RelationshipFact,
-    SymbolObservationFact,
-    UnresolvedSymbolObservationFact,
+    SnapshotIdentity,
 )
-
-type EntityFact = (
-    SymbolObservationFact | ExternalSymbolObservationFact | UnresolvedSymbolObservationFact
-)
-
-_FACT_TYPES: dict[LiteralString, type[EntityFact]] = {
-    "SymbolObservation": SymbolObservationFact,
-    "ExternalSymbolObservation": ExternalSymbolObservationFact,
-    "UnresolvedSymbolObservation": UnresolvedSymbolObservationFact,
-}
 
 
 class Neo4jPersistenceWriter:
-    def __init__(self, driver: Driver) -> None:
+    """Thin facade orchestrating core observation and extended context persistence."""
+
+    def __init__(self, driver: Driver, *, database: str = "neo4j") -> None:
         self.driver = driver
+        self._store = Neo4jGraphStore(driver, database=database)
 
-    def persist_handoff(self, handoff: RelationshipHandoffResult) -> None:
-        """Atomically replace the observation subgraph belonging to this snapshot."""
-        grouped: dict[LiteralString, list[dict[str, Any]]] = {label: [] for label in _FACT_TYPES}
-        for fact in handoff.all_entities.values():
-            if fact.snapshot_id != handoff.snapshot_id:
-                raise ValueError(
-                    f"Entity {fact.record_id} is outside snapshot {handoff.snapshot_id}"
-                )
-            properties = fact.model_dump(exclude={"source_span"}, exclude_none=True)
-            if isinstance(fact, SymbolObservationFact):
-                properties.update(
-                    {
-                        f"span_{key}": value
-                        for key, value in fact.source_span.model_dump(exclude_none=True).items()
-                    }
-                )
-            grouped[fact.record_type].append(properties)
+    def persist_handoff(
+        self,
+        handoff: RelationshipHandoffResult,
+        *,
+        context: GraphContext | None = None,
+    ) -> None:
+        """Atomically replace the observation and context subgraph for this snapshot."""
+        grouped = group_entities(handoff)
+        relationships = prepare_relationships(handoff)
+        resolved_context = resolve_context(handoff, context)
 
-        relationships: list[dict[str, Any]] = []
-        for fact in handoff.all_relationships.values():
-            if fact.snapshot_id != handoff.snapshot_id:
-                raise ValueError(
-                    f"Relationship {fact.record_id} is outside snapshot {handoff.snapshot_id}"
-                )
-            properties = fact.model_dump(
-                exclude={
-                    "record_type",
-                    "relationship_type",
-                    "source_observation_id",
-                    "target_observation_id",
-                    "source_span",
-                    "original_edge",
-                },
-                exclude_none=True,
-            )
-            if fact.source_span is not None:
-                properties.update(
-                    {
-                        f"span_{key}": value
-                        for key, value in fact.source_span.model_dump(exclude_none=True).items()
-                    }
-                )
-            if fact.original_edge is not None:
-                properties["original_edge_json"] = json.dumps(
-                    fact.original_edge, ensure_ascii=False
-                )
-            relationships.append(
-                {
-                    "relationship_type": str(fact.relationship_type),
-                    "source_observation_id": fact.source_observation_id,
-                    "target_observation_id": fact.target_observation_id,
-                    "properties": properties,
-                }
-            )
-
-        self.driver.execute_query(
-            "CREATE CONSTRAINT observation_identity IF NOT EXISTS "
-            "FOR (n:Observation) REQUIRE (n.snapshot_id, n.observation_id) IS UNIQUE",
-            database_="neo4j",
+        self._store.ensure_constraints(ALL_CORE_CONSTRAINTS)
+        self._store.ensure_relationship_constraints(
+            row["relationship_type"] for row in relationships
         )
-        for relationship_type in {row["relationship_type"] for row in relationships}:
-            # Preserve literal backslashes through Cypher's Unicode-escape preprocessing.
-            escaped_type = relationship_type.replace("\\", r"\u005C").replace("`", "``")
-            # Constraint types require a quoted identifier; names and data remain parameters.
-            query = cast(
-                LiteralString,
-                "CREATE CONSTRAINT $name IF NOT EXISTS "
-                f"FOR ()-[r:`{escaped_type}`]-() REQUIRE r.record_id IS UNIQUE",
-            )
-            self.driver.execute_query(
-                query,
-                name=f"relationship_record_id_{sha256(relationship_type.encode()).hexdigest()}",
-                database_="neo4j",
-            )
-        with self.driver.session(database="neo4j") as session:
-            session.execute_write(
-                self._replace_snapshot, handoff.snapshot_id, grouped, relationships
-            )
+
+        context_payload = prepare_context_payload(resolved_context)
+        self._store.execute_write(
+            self._replace_snapshot,
+            handoff.snapshot_id,
+            grouped,
+            relationships,
+            context_payload,
+        )
+
+    def persist_context(self, context: GraphContext) -> None:
+        """Idempotently write or associate extended context without deleting existing code facts."""
+        persist_context(self._store, context)
+
+    def associate_persisted_snapshot(
+        self,
+        snapshot_id: str,
+        *,
+        project_id: str | None = None,
+        project_name: str | None = None,
+        project_source: str | None = None,
+        project_public_url: str | None = None,
+        stage_id: str | None = None,
+        ordinal: int | None = None,
+        umbrella_ref: str | None = None,
+        umbrella_commit_sha: str | None = None,
+        snapshot_identity: SnapshotIdentity | None = None,
+        code_graphs: Sequence[CodeGraphRecord | CodeGraphContext] = (),
+        sources: Sequence[Mapping[str, Any] | SourceFile] = (),
+        run_id: str | None = None,
+        failed_sources: Mapping[str, Sequence[str]] | None = None,
+        relationship_issue_count: int | None = None,
+        handoff_issue_count: int | None = None,
+        origin_overrides: Mapping[str, str] | None = None,
+        migration_role_overrides: Mapping[str, str] | None = None,
+        origin_fallbacks: Mapping[str, str] | None = None,
+        migration_role_fallbacks: Mapping[str, str] | None = None,
+        ref_overrides: Mapping[str, str] | None = None,
+        public_url_overrides: Mapping[str, str] | None = None,
+        commit_overrides: Mapping[str, str] | None = None,
+        skipped_file_count: int | None = None,
+        skipped_by_reason: Mapping[str, int] | None = None,
+        loaded_by_language: Mapping[str, int] | None = None,
+        has_run_metadata: bool | None = None,
+    ) -> GraphContext:
+        """Associate persisted Neo4j facts with extended project/component/snapshot context."""
+        return associate_persisted_snapshot(
+            self._store,
+            snapshot_id,
+            project_id=project_id,
+            project_name=project_name,
+            project_source=project_source,
+            project_public_url=project_public_url,
+            stage_id=stage_id,
+            ordinal=ordinal,
+            umbrella_ref=umbrella_ref,
+            umbrella_commit_sha=umbrella_commit_sha,
+            snapshot_identity=snapshot_identity,
+            code_graphs=code_graphs,
+            sources=sources,
+            run_id=run_id,
+            failed_sources=failed_sources,
+            relationship_issue_count=relationship_issue_count,
+            handoff_issue_count=handoff_issue_count,
+            origin_overrides=origin_overrides,
+            migration_role_overrides=migration_role_overrides,
+            origin_fallbacks=origin_fallbacks,
+            migration_role_fallbacks=migration_role_fallbacks,
+            ref_overrides=ref_overrides,
+            public_url_overrides=public_url_overrides,
+            commit_overrides=commit_overrides,
+            skipped_file_count=skipped_file_count,
+            skipped_by_reason=skipped_by_reason,
+            loaded_by_language=loaded_by_language,
+            has_run_metadata=has_run_metadata,
+            load_entities_fn=self.load_entities,
+            load_relationships_fn=self.load_relationships,
+            load_snapshot_context_fn=self.load_snapshot_context,
+            persist_context_fn=self.persist_context,
+        )
+
+    def load_snapshot_context(self, snapshot_id: str) -> dict[str, Any]:
+        """Read persisted project, stage, snapshot, component, file, and evidence context."""
+        return read_snapshot_context(self._store, snapshot_id)
+
+    def load_entities(self, snapshot_id: str) -> dict[str, EntityFact]:
+        """Read one snapshot into the same fact dictionary shape as all_entities."""
+        return load_entities(self._store, snapshot_id)
+
+    def load_relationships(self, snapshot_id: str) -> dict[str, RelationshipFact]:
+        """Reconstruct one snapshot's relationship facts from edges and their endpoints."""
+        return load_relationships(self._store, snapshot_id)
 
     @staticmethod
     def _replace_snapshot(
@@ -114,115 +159,9 @@ class Neo4jPersistenceWriter:
         snapshot_id: str,
         grouped: dict[LiteralString, list[dict[str, Any]]],
         relationships: list[dict[str, Any]],
+        context_payload: dict[str, Any],
     ) -> None:
-        tx.run(
-            "MATCH (:Observation {snapshot_id: $snapshot_id})-[r]->"
-            "(:Observation {snapshot_id: $snapshot_id}) "
-            "WHERE r.snapshot_id = $snapshot_id DELETE r",
-            snapshot_id=snapshot_id,
-        ).consume()
-        tx.run(
-            "MATCH (n:Observation {snapshot_id: $snapshot_id}) DELETE n",
-            snapshot_id=snapshot_id,
-        ).consume()
-        for label, entities in grouped.items():
-            if entities:
-                tx.run(
-                    f"UNWIND $entities AS entity CREATE (n:Observation:{label}) SET n = entity",
-                    entities=entities,
-                ).consume()
-
-        if relationships:
-            missing = tx.run(
-                "UNWIND $relationships AS relationship "
-                "OPTIONAL MATCH (source:Observation {snapshot_id: $snapshot_id, "
-                "observation_id: relationship.source_observation_id}) "
-                "OPTIONAL MATCH (target:Observation {snapshot_id: $snapshot_id, "
-                "observation_id: relationship.target_observation_id}) "
-                "WITH relationship, source, target WHERE source IS NULL OR target IS NULL "
-                "RETURN relationship.properties.record_id AS record_id, "
-                "relationship.source_observation_id AS source_id, "
-                "relationship.target_observation_id AS target_id, "
-                "source IS NULL AS source_missing LIMIT 1",
-                snapshot_id=snapshot_id,
-                relationships=relationships,
-            ).single()
-            if missing is not None:
-                role = "source" if missing["source_missing"] else "target"
-                raise ValueError(
-                    f"Relationship {missing['record_id']} missing {role} observation "
-                    f"{missing[f'{role}_id']} in snapshot {snapshot_id}"
-                )
-            tx.run(
-                "UNWIND $relationships AS relationship "
-                "MATCH (source:Observation {snapshot_id: $snapshot_id, "
-                "observation_id: relationship.source_observation_id}), "
-                "(target:Observation {snapshot_id: $snapshot_id, "
-                "observation_id: relationship.target_observation_id}) "
-                "CREATE (source)-[r:$(relationship.relationship_type)]->(target) "
-                "SET r = relationship.properties",
-                snapshot_id=snapshot_id,
-                relationships=relationships,
-            ).consume()
-
-    def load_entities(self, snapshot_id: str) -> dict[str, EntityFact]:
-        """Read one snapshot into the same fact dictionary shape as all_entities."""
-        records, _, _ = self.driver.execute_query(
-            "MATCH (n:Observation {snapshot_id: $snapshot_id}) "
-            "RETURN properties(n) AS properties ORDER BY n.record_id",
-            snapshot_id=snapshot_id,
-            database_="neo4j",
-        )
-        entities = {}
-        for record in records:
-            properties = record["properties"]
-            values = {
-                key: value for key, value in properties.items() if not key.startswith("span_")
-            }
-            if values["record_type"] == "SymbolObservation":
-                values["source_span"] = {
-                    key.removeprefix("span_"): value
-                    for key, value in properties.items()
-                    if key.startswith("span_")
-                }
-            fact = _FACT_TYPES[values["record_type"]].model_validate(values)
-            entities[fact.record_id] = fact
-        return entities
-
-    def load_relationships(self, snapshot_id: str) -> dict[str, RelationshipFact]:
-        """Reconstruct one snapshot's relationship facts from edges and their endpoints."""
-        records, _, _ = self.driver.execute_query(
-            "MATCH (source:Observation {snapshot_id: $snapshot_id})-[r]->"
-            "(target:Observation {snapshot_id: $snapshot_id}) "
-            "WHERE r.snapshot_id = $snapshot_id "
-            "RETURN properties(r) AS properties, type(r) AS relationship_type, "
-            "source.observation_id AS source_id, target.observation_id AS target_id "
-            "ORDER BY r.record_id",
-            snapshot_id=snapshot_id,
-            database_="neo4j",
-        )
-        relationships = {}
-        for record in records:
-            properties = record["properties"]
-            values = {
-                key: value
-                for key, value in properties.items()
-                if not key.startswith("span_") and key != "original_edge_json"
-            }
-            values.update(
-                relationship_type=record["relationship_type"],
-                source_observation_id=record["source_id"],
-                target_observation_id=record["target_id"],
-            )
-            span = {
-                key.removeprefix("span_"): value
-                for key, value in properties.items()
-                if key.startswith("span_")
-            }
-            if span:
-                values["source_span"] = span
-            if "original_edge_json" in properties:
-                values["original_edge"] = json.loads(properties["original_edge_json"])
-            fact = RelationshipFact.model_validate(values)
-            relationships[fact.record_id] = fact
-        return relationships
+        delete_snapshot_context(tx, snapshot_id)
+        delete_snapshot_observations(tx, snapshot_id)
+        write_snapshot_observations(tx, snapshot_id, grouped, relationships)
+        merge_context_tx(tx, context_payload, replace_props=True)

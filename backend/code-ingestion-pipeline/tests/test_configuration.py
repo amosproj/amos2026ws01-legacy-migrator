@@ -35,8 +35,16 @@ def test_real_project_config_loads():
     config = load_config(Path(__file__).parents[1] / "config/reference-source.yaml")
 
     assert config.source == "https://github.com/legacy-modernization-example/legacy-example-stages"
+    assert config.project_id == "legacy-example-stages"
     assert config.components == []
     assert config.max_file_size_kb == 1024
+
+
+def test_blank_project_id_is_rejected(reference):
+    _rewrite(reference, project_id="   ")
+
+    with pytest.raises(ConfigError, match="Invalid value for field 'project_id'"):
+        load_config(reference.config_path)
 
 
 @pytest.mark.parametrize("components", [None, []])

@@ -49,6 +49,7 @@ build-backend = "hatchling.build"
 [project.scripts]
 ingest = "migration_assistant.bootstrap.cli:run_full_ingestion"
 persist-handoff = "migration_assistant.bootstrap.cli:run_persistence_from_handoff"
+associate-context = "migration_assistant.bootstrap.cli:run_context_association"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app", "shared_contracts", "code-ingestion-pipeline/src/migration_assistant"]

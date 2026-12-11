@@ -6,7 +6,14 @@ import json
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from shared_contracts.source_span import COMMIT_SHA_PATTERN, SourceSpan
@@ -19,11 +26,13 @@ class GraphNodeType(StrEnum):
     """Node labels used by graph query and persistence DTOs."""
 
     PROJECT = "Project"
+    STAGE = "Stage"
     SNAPSHOT = "Snapshot"
     COMPONENT = "Component"
     COMPONENT_STATE = "ComponentState"
     CODE_GRAPH = "CodeGraph"
     FILE = "File"
+    EVIDENCE = "Evidence"
     CLASS = "Class"
     INTERFACE = "Interface"
     METHOD = "Method"
@@ -70,12 +79,18 @@ class RelationshipType(StrEnum):
 
     HAS_SNAPSHOT = "HAS_SNAPSHOT"
     HAS_BASELINE = "HAS_BASELINE"
+    HAS_STAGE = "HAS_STAGE"
+    SELECTS_SNAPSHOT = "SELECTS_SNAPSHOT"
     HAS_COMPONENT = "HAS_COMPONENT"
     OF_COMPONENT = "OF_COMPONENT"
+    AT_COMMIT = "AT_COMMIT"
     HAS_CODE_GRAPH = "HAS_CODE_GRAPH"
     HAS_FILE = "HAS_FILE"
+    HAS_MEMBER = "HAS_MEMBER"
     RECORDED_BY = "RECORDED_BY"
     SCOPES = "SCOPES"
+    HAS_EVIDENCE = "HAS_EVIDENCE"
+    EVIDENCES = "EVIDENCES"
     CHANGED = "CHANGED"
     SAME_ENTITY_AS = "SAME_ENTITY_AS"
     PROVIDES = "PROVIDES"
@@ -724,6 +739,173 @@ class ComparisonResult(_ContractModel):
     coverage: dict[str, Any]
     limitations: list[str] = Field(default_factory=list)
     state: Literal["ready", "queued", "incomplete", "failed"]
+
+
+CoverageStatus = Literal["complete", "partial", "unknown"]
+
+
+class ExtractionCoverage(_ContractModel):
+    """Explicit file, symbol, and issue coverage recorded for an extraction."""
+
+    status: CoverageStatus
+    selected_file_count: int | None = Field(default=None, ge=0)
+    covered_file_count: int = Field(default=0, ge=0)
+    uncovered_file_count: int | None = Field(default=None, ge=0)
+    skipped_file_count: int | None = Field(default=None, ge=0)
+    entity_count: int = Field(default=0, ge=0)
+    symbol_count: int = Field(default=0, ge=0)
+    external_symbol_count: int = Field(default=0, ge=0)
+    unresolved_symbol_count: int = Field(default=0, ge=0)
+    relationship_count: int = Field(default=0, ge=0)
+    relationship_issue_count: int = Field(default=0, ge=0)
+    handoff_issue_count: int = Field(default=0, ge=0)
+    loaded_by_language: dict[str, int] = Field(default_factory=dict)
+    skipped_by_reason: dict[str, int] = Field(default_factory=dict)
+    failed_sources: dict[str, list[str]] = Field(default_factory=dict)
+    uncovered_files: dict[str, list[str]] = Field(default_factory=dict)
+
+
+def _require_non_blank(value: str) -> str:
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("must not be empty")
+    return stripped
+
+
+def _strip_optional(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+class ProjectContext(_ContractModel):
+    """System-level project identity when explicitly known."""
+
+    project_id: str = Field(min_length=1)
+    name: str | None = None
+    source: str | None = None
+    public_url: str | None = None
+
+    @field_validator("project_id")
+    @classmethod
+    def _validate_project_id(cls, value: str) -> str:
+        return _require_non_blank(value)
+
+    @field_validator("name", "source", "public_url")
+    @classmethod
+    def _validate_optional_fields(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+
+class StageContext(_ContractModel):
+    """Migration stage identity, distinct from analysis snapshot identity."""
+
+    stage_key: str = Field(min_length=1)
+    stage_id: str = Field(min_length=1)
+    step_id: str = Field(min_length=1)
+    project_id: str | None = None
+    ordinal: int | None = Field(default=None, ge=1)
+    umbrella_ref: str | None = None
+    umbrella_commit_sha: str | None = Field(default=None, pattern=COMMIT_SHA_PATTERN)
+
+    @field_validator("stage_key", "stage_id", "step_id")
+    @classmethod
+    def _validate_required_ids(cls, value: str) -> str:
+        return _require_non_blank(value)
+
+    @field_validator("project_id", "umbrella_ref")
+    @classmethod
+    def _validate_optional_fields(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+
+class ComponentContext(_ContractModel):
+    """Component and snapshot-scoped component-state context."""
+
+    repo_id: str = Field(min_length=1)
+    commit_sha: str | None = Field(default=None, pattern=COMMIT_SHA_PATTERN)
+    ref: str | None = None
+    origin: Literal["legacy", "target"] | None = None
+    migration_role: Literal["legacy", "target", "transition", "unknown"] | None = None
+    public_url: str | None = None
+    selected_file_count: int | None = Field(default=None, ge=0)
+    covered_file_count: int = Field(default=0, ge=0)
+    uncovered_file_count: int | None = Field(default=None, ge=0)
+    symbol_count: int = Field(default=0, ge=0)
+    unresolved_symbol_count: int = Field(default=0, ge=0)
+    coverage_status: CoverageStatus = "unknown"
+    missing_context: list[str] = Field(default_factory=list)
+
+
+class FileContext(_ContractModel):
+    """Reconciled source-file inventory and extraction status within a snapshot."""
+
+    file_id: str = Field(min_length=1)
+    repo_id: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    commit_sha: str | None = Field(default=None, pattern=COMMIT_SHA_PATTERN)
+    language: str | None = None
+    size_bytes: int | None = Field(default=None, ge=0)
+    content_sha256: str | None = None
+    public_url: str | None = None
+    github_url: str | None = None
+    extraction_status: Literal["extracted", "unextracted", "observed_only"]
+    symbol_count: int = Field(default=0, ge=0)
+    declared_observation_ids: list[str] = Field(default_factory=list)
+    source_span: SourceSpan | None = None
+
+
+class EvidenceContext(_ContractModel):
+    """Verifiable source, file, or commit evidence attached to graph facts."""
+
+    evidence_id: str = Field(min_length=1)
+    kind: Literal["source_span", "source_file", "commit", "reference"]
+    locator: str = Field(min_length=1)
+    repo_id: str | None = None
+    commit_sha: str | None = Field(default=None, pattern=COMMIT_SHA_PATTERN)
+    path: str | None = None
+    start_line: int | None = Field(default=None, ge=1)
+    end_line: int | None = Field(default=None, ge=1)
+    start_column: int | None = Field(default=None, ge=0)
+    end_column: int | None = Field(default=None, ge=0)
+    github_url: str | None = None
+    observation_ids: list[str] = Field(default_factory=list)
+    file_ids: list[str] = Field(default_factory=list)
+    component_repo_ids: list[str] = Field(default_factory=list)
+    relationship_record_ids: list[str] = Field(default_factory=list)
+    relationship_source_observation_ids: list[str] = Field(default_factory=list)
+
+
+class CodeGraphContext(_ContractModel):
+    """Component code-graph root and its member/file observation IDs."""
+
+    record_id: Sha256Digest
+    snapshot_id: str = Field(min_length=1)
+    repo_id: str = Field(min_length=1)
+    commit_sha: str | None = Field(default=None, pattern=COMMIT_SHA_PATTERN)
+    member_observation_ids: list[str] = Field(default_factory=list)
+    file_observation_ids: list[str] = Field(default_factory=list)
+    extractor: Extractor
+
+
+class GraphContext(_ContractModel):
+    """Extended project, stage, component, snapshot, file, and evidence context."""
+
+    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    snapshot_id: str = Field(min_length=1)
+    analysis_id: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    project: ProjectContext | None = None
+    stage: StageContext | None = None
+    snapshot_identity: SnapshotIdentity | None = None
+    components: list[ComponentContext] = Field(default_factory=list)
+    code_graphs: list[CodeGraphContext] = Field(default_factory=list)
+    files: list[FileContext] = Field(default_factory=list)
+    evidences: list[EvidenceContext] = Field(default_factory=list)
+    coverage: ExtractionCoverage
+    missing_context: list[str] = Field(default_factory=list)
 
 
 def _evidence_locator(span: SourceSpan) -> str:

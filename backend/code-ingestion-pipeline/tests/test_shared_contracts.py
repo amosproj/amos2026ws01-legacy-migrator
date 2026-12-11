@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from app.contracts import GraphKey as BackendGraphKey
 from app.contracts import SourceSpan as BackendSourceSpan
 from app.graph.models import (
     GraphEdge as QueryGraphEdge,
@@ -16,7 +17,7 @@ from app.graph.models import (
 )
 from app.graph_schema.models import SourceSpan as GraphSchemaSourceSpan
 from migration_assistant.domain import SourceSpan as IngestionSourceSpan
-from shared_contracts import RelationshipType, SourceSpan
+from shared_contracts import GraphKey, RelationshipType, SourceSpan
 from shared_contracts.graph_identity import compute_entity_id, compute_file_id
 from shared_contracts.node_types import GraphNodeType as CompatibilityGraphNodeType
 from shared_contracts.records import (
@@ -374,6 +375,8 @@ def test_checked_in_project_schema_is_generated_from_the_shared_models():
     assert "VectorDocumentRecord" in schema["$defs"]
     assert "GraphQueryRequest" in schema["$defs"]
     assert "MigrationStatusResult" in schema["$defs"]
+    assert "GraphContext" in schema["$defs"]
+    assert "ExtractionCoverage" in schema["$defs"]
     assert "sourceSpan" in schema["$defs"]["SymbolQuerySymbol"]["required"]
     source_node_rule = schema["$defs"]["GraphNode"]["allOf"][0]
     assert "sourceSpan" in source_node_rule["then"]["properties"]["properties"]["required"]
@@ -390,12 +393,22 @@ def test_checked_in_project_schema_is_generated_from_the_shared_models():
     }
     assert {
         "HAS_SNAPSHOT",
+        "HAS_STAGE",
+        "SELECTS_SNAPSHOT",
+        "HAS_COMPONENT",
+        "OF_COMPONENT",
+        "AT_COMMIT",
+        "HAS_CODE_GRAPH",
         "HAS_FILE",
+        "HAS_MEMBER",
         "DECLARES_MEMBER",
         "CONTAINS_TYPE",
         "CALLS",
         "SAME_ENTITY_AS",
         "RECORDED_BY",
+        "SCOPES",
+        "HAS_EVIDENCE",
+        "EVIDENCES",
         "CHANGED",
         "HOSTS",
         "HAS_CHUNK",
@@ -403,9 +416,13 @@ def test_checked_in_project_schema_is_generated_from_the_shared_models():
     } <= {relationship.value for relationship in RelationshipType}
     assert {
         "Project",
+        "Stage",
         "Snapshot",
         "Component",
+        "ComponentState",
         "CodeGraph",
+        "File",
+        "Evidence",
         "Class",
         "Method",
         "Module",
@@ -418,3 +435,32 @@ def test_checked_in_project_schema_is_generated_from_the_shared_models():
         "MigrationStatus",
         "ExtractionRun",
     } <= set(schema["$defs"]["GraphNodeType"]["enum"])
+
+
+def test_shared_graph_key_glossary_is_exported_consistently():
+    assert BackendGraphKey is GraphKey
+    assert {
+        GraphKey.PROJECT_ID,
+        GraphKey.STAGE_KEY,
+        GraphKey.STAGE_ID,
+        GraphKey.SNAPSHOT_ID,
+        GraphKey.RUN_ID,
+        GraphKey.REPO_ID,
+        GraphKey.COMMIT_SHA,
+        GraphKey.FILE_ID,
+        GraphKey.EVIDENCE_ID,
+        GraphKey.OBSERVATION_ID,
+        GraphKey.RECORD_ID,
+    } == {
+        "project_id",
+        "stage_key",
+        "stage_id",
+        "snapshot_id",
+        "run_id",
+        "repo_id",
+        "commit_sha",
+        "file_id",
+        "evidence_id",
+        "observation_id",
+        "record_id",
+    }

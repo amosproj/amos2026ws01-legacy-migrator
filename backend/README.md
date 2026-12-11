@@ -113,9 +113,12 @@ resolved excerpts from the chat route and passes them to the model.
 
 The `code-ingestion-pipeline/` directory contains the loader and Graphify
 integration. It shares `backend/.venv`, `pyproject.toml`, and `uv.lock` with the API.
-After `uv sync --locked`, run it from that directory with `uv run --project .. ingest`.
-Follow the [complete setup guide](code-ingestion-pipeline/README.md) for configuration
-and canonical output details.
+After `uv sync --locked`, run it from that directory with `uv run --project .. ingest`
+(plus `persist-handoff` and `associate-context`). `PipelineService.run` and
+`ingest_step` keep their existing call signatures, emit `graph-context.json`,
+and pass `context=GraphContext` to `PersistenceWriter.persist_handoff`.
+Follow the [complete setup guide](code-ingestion-pipeline/README.md) for configuration,
+API/port updates, and canonical output details.
 
 ### Try a source fragment from step-06
 

@@ -1,9 +1,12 @@
-"""Python entry points for ingestion, handoff persistence, and snapshot reads."""
+"""Python entry points for ingestion, handoff persistence, context association, and reads."""
+
+from __future__ import annotations
 
 import os
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from neo4j import GraphDatabase
 
@@ -14,6 +17,10 @@ from migration_assistant.adapters.outbound.graphify_relationships import write_r
 from migration_assistant.adapters.outbound.neo4j import Neo4jPersistenceWriter
 from migration_assistant.adapters.outbound.pipeline_storage import LocalPipelineStorage
 from migration_assistant.adapters.outbound.relationship_handoff import read_relationship_handoff
+from migration_assistant.application.graph_context import (
+    build_context_from_handoff_dir,
+    load_handoff_context_inputs,
+)
 from migration_assistant.application.pipeline import PipelineService
 from migration_assistant.domain.pipeline import (
     HandoffImportError,
@@ -21,9 +28,16 @@ from migration_assistant.domain.pipeline import (
     RelationshipHandoffResult,
 )
 from migration_assistant.domain.reference_source import ReferenceSourceConfig
-from migration_assistant.domain.sources import LoadResult
+from migration_assistant.domain.sources import LoadResult, SourceFile
+from shared_contracts.records import GraphContext, SnapshotIdentity
 
-__all__ = ["ingest_step", "load_snapshot", "persist_handoff"]
+__all__ = [
+    "associate_snapshot_context",
+    "ingest_step",
+    "load_snapshot",
+    "load_snapshot_context",
+    "persist_handoff",
+]
 
 
 def ingest_step(
@@ -53,14 +67,118 @@ def ingest_step(
         )
 
 
-def persist_handoff(handoff_dir: Path) -> RelationshipHandoffResult:
-    """Persist valid facts from an existing run and return any rejected rows."""
+def persist_handoff(
+    handoff_dir: Path,
+    *,
+    project_id: str | None = None,
+    project_name: str | None = None,
+    project_source: str | None = None,
+    project_public_url: str | None = None,
+    stage_id: str | None = None,
+    ordinal: int | None = None,
+) -> RelationshipHandoffResult:
+    """Persist valid facts and extended context from an existing run."""
     handoff = read_relationship_handoff(handoff_dir)
     if not handoff.all_entities:
         raise HandoffImportError(handoff_dir, handoff.issues)
+    context = build_context_from_handoff_dir(
+        handoff_dir,
+        handoff,
+        project_id=project_id,
+        project_name=project_name,
+        project_source=project_source,
+        project_public_url=project_public_url,
+        stage_id=stage_id,
+        ordinal=ordinal,
+    )
     with _persistence_writer() as writer:
-        writer.persist_handoff(handoff)
+        writer.persist_handoff(handoff, context=context)
     return handoff
+
+
+def associate_snapshot_context(
+    snapshot_id: str,
+    *,
+    handoff_dir: Path | None = None,
+    project_id: str | None = None,
+    project_name: str | None = None,
+    project_source: str | None = None,
+    project_public_url: str | None = None,
+    stage_id: str | None = None,
+    ordinal: int | None = None,
+    snapshot_identity: SnapshotIdentity | None = None,
+    sources: Sequence[Mapping[str, Any] | SourceFile] = (),
+    run_id: str | None = None,
+    origin_overrides: Mapping[str, str] | None = None,
+    migration_role_overrides: Mapping[str, str] | None = None,
+) -> GraphContext:
+    """Associate an already-persisted snapshot in Neo4j with extended graph context."""
+    clean_snapshot_id = snapshot_id.strip()
+    if not clean_snapshot_id:
+        raise ValueError("snapshot_id must not be blank")
+
+    if handoff_dir is not None:
+        inputs = load_handoff_context_inputs(
+            handoff_dir,
+            expected_snapshot_id=clean_snapshot_id,
+            project_id=project_id,
+            project_name=project_name,
+            project_source=project_source,
+            project_public_url=project_public_url,
+            stage_id=stage_id,
+            ordinal=ordinal,
+            snapshot_identity=snapshot_identity,
+            sources=sources,
+            run_id=run_id,
+            origin_overrides=origin_overrides,
+            migration_role_overrides=migration_role_overrides,
+        )
+        with _persistence_writer() as writer:
+            return writer.associate_persisted_snapshot(
+                clean_snapshot_id,
+                project_id=inputs.project_id,
+                project_name=inputs.project_name,
+                project_source=inputs.project_source,
+                project_public_url=inputs.project_public_url,
+                stage_id=inputs.stage_id,
+                ordinal=inputs.ordinal,
+                umbrella_ref=inputs.umbrella_ref,
+                umbrella_commit_sha=inputs.umbrella_commit_sha,
+                snapshot_identity=inputs.snapshot_identity,
+                code_graphs=inputs.code_graphs,
+                sources=inputs.sources,
+                run_id=inputs.run_id,
+                failed_sources=inputs.failed_sources,
+                relationship_issue_count=inputs.relationship_issue_count,
+                handoff_issue_count=inputs.handoff_issue_count,
+                origin_overrides=inputs.origin_overrides,
+                migration_role_overrides=inputs.migration_role_overrides,
+                origin_fallbacks=inputs.origin_fallbacks,
+                migration_role_fallbacks=inputs.migration_role_fallbacks,
+                ref_overrides=inputs.ref_overrides,
+                public_url_overrides=inputs.public_url_overrides,
+                commit_overrides=inputs.commit_overrides,
+                skipped_file_count=inputs.skipped_file_count,
+                skipped_by_reason=inputs.skipped_by_reason,
+                loaded_by_language=inputs.loaded_by_language,
+                has_run_metadata=inputs.has_run_metadata,
+            )
+
+    with _persistence_writer() as writer:
+        return writer.associate_persisted_snapshot(
+            clean_snapshot_id,
+            project_id=project_id,
+            project_name=project_name,
+            project_source=project_source,
+            project_public_url=project_public_url,
+            stage_id=stage_id,
+            ordinal=ordinal,
+            snapshot_identity=snapshot_identity,
+            sources=sources,
+            run_id=run_id,
+            origin_overrides=origin_overrides,
+            migration_role_overrides=migration_role_overrides,
+        )
 
 
 def load_snapshot(snapshot_id: str) -> RelationshipHandoffResult:
@@ -75,6 +193,12 @@ def load_snapshot(snapshot_id: str) -> RelationshipHandoffResult:
         all_entities=entities,
         all_relationships=relationships,
     )
+
+
+def load_snapshot_context(snapshot_id: str) -> dict[str, Any]:
+    """Read the persisted project, stage, component, file, and evidence context."""
+    with _persistence_writer() as writer:
+        return writer.load_snapshot_context(snapshot_id)
 
 
 @contextmanager
