@@ -70,11 +70,15 @@ Backend callers pass a reader for the selected snapshot to `app.symbol_query.que
 | `SOURCE_LOAD_RESULT` | *(unset)* | Path to the `sources.jsonl` from an ingestion run, loaded at API startup |
 | `GRAPH_RUN_DIR` | *(unset)* | Imported ingestion run containing `snapshot-identity.json` and `sources.jsonl`. Enables chat evidence and takes precedence over `SOURCE_LOAD_RESULT`. |
 | `COMPARISON_RUNS_DIR` | *(unset → 503)* | Folder of saved ingestion runs for `POST /api/comparison`, laid out as `<dir>/<stage>/<run>/`. Compose sets it to `/app/compare`. |
-| `COMPARISON_RUNS_HOST_DIR` | `./backend/code-ingestion-pipeline/.cache/compare` | Compose only: host folder mounted read-only at `/app/compare` in the backend container. |
+| `COMPARISON_RUNS_HOST_DIR` | `./backend/comparison-runs` | Compose only: host folder mounted read-only at `/app/compare` in the backend container. The default folder is tracked and empty apart from its README. |
 
 `POST /api/comparison` uses the newest run (last folder name in sort order)
 under `<dir>/<stage>/`, for example
-`.cache/compare/step-05/20261128T122354Z-4ub8fsl1/`. Each run needs the
+`step-05/20261128T122354Z-4ub8fsl1/`. To use the local runs of the ingestion
+pipeline in Compose, set
+`COMPARISON_RUNS_HOST_DIR=./backend/code-ingestion-pipeline/.cache/compare`
+(in `.env` or the shell); see [`comparison-runs/README.md`](comparison-runs/README.md).
+Each run needs the
 ingestion output, including `sources.jsonl`. If a stage has no saved run, or
 the run is incomplete, the API answers `200` with state `insufficient_data` and
 names the stage in `problems`. If `COMPARISON_RUNS_DIR` is unset or not an

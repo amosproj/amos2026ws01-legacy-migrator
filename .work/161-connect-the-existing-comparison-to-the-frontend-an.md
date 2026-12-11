@@ -58,10 +58,11 @@ None (feature ticket). Depends in practice on #159 for stage, component and file
 
 ## Current state
 
-Status: backend API committed (d340019, PR #194). Adrian's Docker review addressed (step 2a): both Compose
-files pass saved runs to the backend; documented. Not committed; developer tests first.
-Next step: after the developer's test and commit, plan step 3 (frontend: call `POST /api/comparison` from the
-#97 stage selection).
+Status: backend API (d340019) and Compose mount (7fa8d6b) committed on PR #194. CI fix for "Compose
+configuration and bind mounts" (default mount source now the tracked `backend/comparison-runs/`) done and
+validated locally on a clean worktree. Not committed; developer reviews and commits.
+Next step: after the developer's commit and green CI, plan step 3 (frontend: call `POST /api/comparison`
+from the #97 stage selection).
 Blockers: Neo4j-backed loading (plan step 4) waits for #159.
 
 ## Plan
@@ -120,6 +121,19 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   `/app/app`, `/app/schemas` etc. Short volume syntax, so Docker creates a missing host folder empty and the
   API then answers `insufficient_data` instead of `503`. Only the backend service changes; the tester
   `ingestion` service and the `graph-run` volume stay as they are. Interim: removed with Neo4j loading (#159).
+- 2026-12-11 – Supersedes the default in the entry above: the Compose default host folder is now the
+  tracked `backend/comparison-runs/` (only `README.md` and a `.gitignore` that ignores everything else);
+  local runs are used with `COMPARISON_RUNS_HOST_DIR=./backend/code-ingestion-pipeline/.cache/compare`. –
+  CI "Compose configuration and bind mounts" (`compose-checks.yml`) requires every repo-relative bind
+  source to exist in a clean checkout, and `.cache/compare` is git-ignored, so PR #194 failed. Rejected:
+  changing the CI check (it guards all mounts), and creating the folder in the workflow (hides the problem
+  for testers with a fresh clone). The folder is outside `.cache` so a pipeline cache cleanup cannot remove
+  it. The Dockerfile copies only named folders, so the runs never end up in the image. Interim with the
+  mount: removed with Neo4j loading (#159 / PR #196).
+- 2026-12-11 – `backend/.dockerignore` excludes `comparison-runs`. – Runs there reach the container only
+  through the read-only bind mount; without the entry, `docker build backend` would send every copied run
+  as build context (slower builds, never used by the Dockerfile, which copies only named folders). Resolves
+  the matching item under "Noticed, out of scope".
 
 ## Validation log
 
@@ -153,6 +167,23 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   files and the creation of a missing host folder.
 
   - 2026-12-11 – Repository root, `docker compose up -d --build backend`; `docker compose exec backend ls /app/compare` listed step-05 and step-06; POST /api/comparison {step-05, step-06} via /docs returned 200 from the container (moved / moved_modified monolith files with commit-pinned evidence); `docker compose down`.
+- 2026-12-11 – CI fix, clean checkout: CI script copied from `.github/workflows/compose-checks.yml` to the
+  scratchpad; `git worktree add --detach <scratchpad>/wt-161 HEAD` (7fa8d6b, no `.cache`). On HEAD:
+  `python3 compose_check.py` – exit 1, `missing repo-relative bind mount:
+  backend/code-ingestion-pipeline/.cache/compare` for dev, dev+env-example, tester, tester+linux (same
+  failure as CI). Then the uncommitted diff (`git diff HEAD | git apply`) and the two files
+  `git ls-files -o --exclude-standard` lists (`backend/comparison-runs/.gitignore`, `README.md`) copied in:
+  exit 0, all four combinations OK, verified mounts include `backend/comparison-runs`. In the worktree a
+  file `comparison-runs/step-05/run1/sources.jsonl` is ignored (`.gitignore:2:*`), only README and
+  `.gitignore` show as untracked. `COMPARISON_RUNS_HOST_DIR=/tmp/xyz` resolves the source to `/tmp/xyz`.
+  Worktree removed afterwards. In the main checkout,
+  `COMPARISON_RUNS_HOST_DIR=./backend/code-ingestion-pipeline/.cache/compare docker compose config`
+  resolves to the existing local runs (step-05, step-06). Not run: `docker compose up` with the new
+  default (expected: `insufficient_data` for every stage) and the real CI run.
+- 2026-12-11 – repo root: temporary file `backend/comparison-runs/step-99/r/f`, then `docker build --no-cache
+  -f <scratchpad>/ctx.Dockerfile backend` (busybox, `COPY . /ctx`, `find /ctx -path "*comparison-runs*"`) –
+  `find` printed nothing, so the folder is excluded from the build context; temporary file removed. The real
+  backend image was not rebuilt.
 
 ## Noticed, out of scope
 
@@ -161,3 +192,6 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   belongs to plan steps 5 and 6 of this ticket (or disappears with Neo4j loading).
   (2026-12-11: done in plan step 2a.)
 - `backend/README.md` API table does not list `POST /api/comparison` yet (plan step 6).
+- `backend/.dockerignore` does not exclude `comparison-runs/`: runs copied there are sent with the
+  `docker build backend` context (not copied into the image, only slower builds). Consider adding it.
+  (2026-12-11: done, see Decisions.)

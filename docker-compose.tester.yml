@@ -68,7 +68,7 @@ services:
       retries: 20
     volumes:
       - graph-run:/graph-run:ro
-      - ${COMPARISON_RUNS_HOST_DIR:-./backend/code-ingestion-pipeline/.cache/compare}:/app/compare:ro
+      - ${COMPARISON_RUNS_HOST_DIR:-./backend/comparison-runs}:/app/compare:ro
 
   frontend:
     image: "${SUNSETTRACKER_FRONTEND_IMAGE:-ghcr.io/amosproj/amos2026ws01-legacy-migrator-frontend:${SUNSETTRACKER_IMAGE_TAG:-develop}}"

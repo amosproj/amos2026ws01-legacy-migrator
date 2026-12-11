@@ -23,7 +23,7 @@ services:
       # Interim until the comparison reads from Neo4j (#159).
       COMPARISON_RUNS_DIR: /app/compare
     volumes:
-      - ${COMPARISON_RUNS_HOST_DIR:-./backend/code-ingestion-pipeline/.cache/compare}:/app/compare:ro
+      - ${COMPARISON_RUNS_HOST_DIR:-./backend/comparison-runs}:/app/compare:ro
     restart: unless-stopped
 
   frontend:
