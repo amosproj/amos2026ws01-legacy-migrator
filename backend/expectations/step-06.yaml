@@ -1,0 +1,65 @@
+# Curated architectural expectations for migration stage step-06 (issue #130).
+#
+# Notes:
+# - `stage` and `baselineStage` are overridable defaults. A caller can evaluate
+#   these statements against step-05 or step-06; the report records both values.
+# - Issue #130 uses `/catalog` as a shorthand example. The real step-06 proxy
+#   routes in legacy-example-stages are `/CustomerOrderServicesWeb/jaxrs/Category`
+#   and `/CustomerOrderServicesWeb/jaxrs/Product`.
+# - `domains` and `expectedVerdictForTest` are test and documentation metadata.
+#   The validator must remove them before any LLM prompt.
+
+schemaVersion: "1.0.0"
+stage: "step-06"
+baselineStage: "step-05"
+description: "Curated architectural expectations for Catalog extraction from step-05 to step-06."
+
+expectations:
+  - id: "EXP-01"
+    statement: "The catalog-service runs as a separate deployment."
+    questionRef: "Q1"
+    domains:
+      - "deployments"
+    expectedVerdictForTest: "Confirmed"
+
+  - id: "EXP-02"
+    statement: "The /CustomerOrderServicesWeb/jaxrs/Product endpoint is no longer served by the monolith."
+    questionRef: "Q4"
+    domains:
+      - "proxy_routes"
+    expectedVerdictForTest: "Confirmed"
+
+  - id: "EXP-03"
+    statement: "The catalog-service and the monolith do not share a physical database table."
+    questionRef: "Q5"
+    domains:
+      - "databases"
+    expectedVerdictForTest: "Confirmed"
+
+  - id: "EXP-04"
+    statement: "The catalog-service publishes price updates to the monolith on Kafka topic product-price-updated."
+    questionRef: "Q5"
+    domains:
+      - "kafka"
+    expectedVerdictForTest: "Confirmed"
+
+  - id: "EXP-05"
+    statement: "The monolith makes no direct HTTP calls to catalog-service."
+    questionRef: "Q5"
+    domains:
+      - "http_clients"
+    expectedVerdictForTest: "Confirmed"
+
+  - id: "EXP-06"
+    statement: "The monolith serves all /CustomerOrderServicesWeb/jaxrs/Category requests."
+    questionRef: "Q4"
+    domains:
+      - "proxy_routes"
+    expectedVerdictForTest: "Contradicted"
+
+  - id: "EXP-07"
+    statement: "The latest commit on catalog-service received approval from the security team."
+    questionRef: "out-of-scope"
+    domains:
+      - "code_symbols"
+    expectedVerdictForTest: "Unclear"
