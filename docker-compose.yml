@@ -19,6 +19,11 @@ services:
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-600}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      # Saved ingestion runs for POST /api/comparison, laid out as <stage>/<run>/.
+      # Interim until the comparison reads from Neo4j (#159).
+      COMPARISON_RUNS_DIR: /app/compare
+    volumes:
+      - ${COMPARISON_RUNS_HOST_DIR:-./backend/comparison-runs}:/app/compare:ro
     restart: unless-stopped
 
   frontend:

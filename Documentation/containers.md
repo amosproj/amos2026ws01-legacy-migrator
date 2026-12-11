@@ -20,6 +20,26 @@ docker build --platform linux/amd64 -t sunsettracker-frontend:local frontend
 Select those two images with `SUNSETTRACKER_BACKEND_IMAGE` and
 `SUNSETTRACKER_FRONTEND_IMAGE` as described in the [tester setup](../SETUP.md).
 
+### Saved runs for the stage comparison
+
+Both Compose files (`docker-compose.yml` and `docker-compose.tester.yml`) mount
+saved ingestion runs read-only into the backend at `/app/compare` and set
+`COMPARISON_RUNS_DIR=/app/compare`. The host folder defaults to
+`./backend/comparison-runs`. That folder is tracked in Git and contains only a
+README ([`backend/comparison-runs/README.md`](../backend/comparison-runs/README.md)),
+so it exists in every checkout. Choose another one with
+`COMPARISON_RUNS_HOST_DIR`, for example in `.env`. To use the local runs of
+the ingestion pipeline, set
+`COMPARISON_RUNS_HOST_DIR=./backend/code-ingestion-pipeline/.cache/compare`.
+The expected layout is `<dir>/<stage>/<run>/`, such as
+`step-05/20261128T122354Z-4ub8fsl1/`. The backend picks the newest run per
+stage.
+
+Without saved runs for a stage, `POST /api/comparison` answers with state
+`insufficient_data`; the rest of the app works as before. If a custom host
+folder does not exist, Docker creates it empty. This mount is interim: it goes
+away once the comparison reads from Neo4j (#159, PR #196).
+
 ## Published images
 
 | Image | Build context |

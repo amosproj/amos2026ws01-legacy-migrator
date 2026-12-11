@@ -1,0 +1,4 @@
+# Saved ingestion runs are local data: keep only this folder's README.
+*
+!.gitignore
+!README.md
