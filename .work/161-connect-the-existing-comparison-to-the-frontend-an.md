@@ -58,8 +58,10 @@ None (feature ticket). Depends in practice on #159 for stage, component and file
 
 ## Current state
 
-Status: backend API done (plan step 2), not committed; waiting for developer review.
-Next step: after review, plan step 3 (frontend: call `POST /api/comparison` from the #97 stage selection).
+Status: backend API committed (d340019, PR #194). Adrian's Docker review addressed (step 2a): both Compose
+files pass saved runs to the backend; documented. Not committed; developer tests first.
+Next step: after the developer's test and commit, plan step 3 (frontend: call `POST /api/comparison` from the
+#97 stage selection).
 Blockers: Neo4j-backed loading (plan step 4) waits for #159.
 
 ## Plan
@@ -71,6 +73,10 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   answering with the existing `StageComparison` by alias. Data comes only from
   `load_stage_for(stage)` (`app/comparison_source.py`), which for now reads the newest run under
   `$COMPARISON_RUNS_DIR/<stage>/`. Tests: `tests/test_comparison_api.py`.
+- [x] 2a. Docker (Adrian's review on PR #194): backend service in `docker-compose.yml` and
+  `docker-compose.tester.yml` gets `COMPARISON_RUNS_DIR=/app/compare` and a read-only bind mount of
+  `${COMPARISON_RUNS_HOST_DIR:-./backend/code-ingestion-pipeline/.cache/compare}`; both variables documented
+  in `backend/README.md` and `Documentation/containers.md`. Interim until #159 / PR #196.
 - [ ] 3. Frontend: reuse the #97 stage selection, call the API, replace mock results, show loading,
   errors and insufficient data; frontend tests.
 - [ ] 4. Replace the body of `load_stage_for` with Neo4j reads once #159 persists stage, component and file
@@ -108,6 +114,13 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   `compare_stage_data` fills it with the local path; the insufficient-data response builds `StageRef`
   without it.
 
+- 2026-12-11 – Saved runs reach the container through a read-only bind mount at `/app/compare`, host folder
+  overridable with `COMPARISON_RUNS_HOST_DIR` (default: the local `.cache/compare`). – Requested in Adrian's
+  review; read-only because the API only reads runs. `/app/compare` does not collide with the image's
+  `/app/app`, `/app/schemas` etc. Short volume syntax, so Docker creates a missing host folder empty and the
+  API then answers `insufficient_data` instead of `503`. Only the backend service changes; the tester
+  `ingestion` service and the `graph-run` volume stay as they are. Interim: removed with Neo4j loading (#159).
+
 ## Validation log
 
 <!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
@@ -130,8 +143,21 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   `HEAD` version of `stage_compare.py` (copied with `git show`, run from the scratchpad) – identical stdout
   (91 lines), exit 0; both with a missing folder – identical output, exit 2.
 
+- 2026-12-11 – repo root: `docker compose config` and `docker compose -f docker-compose.tester.yml config` –
+  both valid; each backend service shows `COMPARISON_RUNS_DIR: /app/compare` and a bind mount
+  `…/backend/code-ingestion-pipeline/.cache/compare` → `/app/compare`, `read_only: true`. Diff of the
+  resolved config against the `HEAD` files (copied with `git show` to the scratchpad) shows only these
+  additions, so all existing environment entries and volumes are unchanged. `COMPARISON_RUNS_HOST_DIR=/tmp/xyz
+  docker compose config` resolves the mount source to `/tmp/xyz`. Not run: `docker compose up` and a
+  request against the container (developer tests this), including the UID 10001 read access to the host
+  files and the creation of a missing host folder.
+
+  - 2026-12-11 – Repository root, `docker compose up -d --build backend`; `docker compose exec backend ls /app/compare` listed step-05 and step-06; POST /api/comparison {step-05, step-06} via /docs returned 200 from the container (moved / moved_modified monolith files with commit-pinned evidence); `docker compose down`.
+
 ## Noticed, out of scope
 
 <!-- Problems found along the way. Turn them into issues; do not fix them in this branch. -->
 - `COMPARISON_RUNS_DIR` is not yet set in `docker-compose*.yml` or documented in `backend/README.md`;
   belongs to plan steps 5 and 6 of this ticket (or disappears with Neo4j loading).
+  (2026-12-11: done in plan step 2a.)
+- `backend/README.md` API table does not list `POST /api/comparison` yet (plan step 6).
