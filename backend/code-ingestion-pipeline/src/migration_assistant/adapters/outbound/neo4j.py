@@ -189,6 +189,7 @@ class Neo4jPersistenceWriter:
     def load_snapshot_context(self, snapshot_id: str) -> dict[str, Any]:
         """Read persisted project, stage, snapshot, component, file, and evidence context."""
         return self._store.read_snapshot_context(snapshot_id)
+
     def load_entities(self, snapshot_id: str) -> dict[str, EntityFact]:
         """Read one snapshot into the same fact dictionary shape as all_entities."""
         entities: dict[str, EntityFact] = {}

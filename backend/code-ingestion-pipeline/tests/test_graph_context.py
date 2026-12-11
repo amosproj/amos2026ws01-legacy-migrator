@@ -360,13 +360,33 @@ def test_mock_driver_persist_context_executes_idempotent_merges() -> None:
     Neo4jPersistenceWriter(driver).persist_context(context)
 
     joined = "\n".join(executed_queries)
-    assert "MERGE (p:Project {project_id: $project_id})" in joined
-    assert "MERGE (st:Stage {stage_key: $stage_key})" in joined
-    assert "MERGE (s:Snapshot {snapshot_id: $snapshot_id})" in joined
-    assert "MERGE (cs:ComponentState" in joined
-    assert "MERGE (cg:CodeGraph" in joined
-    assert "MERGE (f:File" in joined
-    assert "MERGE (ev:Evidence" in joined
+    assert "MERGE (n:Project { project_id: $k_project_id })" in joined
+    assert "MERGE (n:Stage { stage_key: $k_stage_key })" in joined
+    assert "MERGE (n:Snapshot { snapshot_id: $k_snapshot_id })" in joined
+    assert "MERGE (n:ComponentState" in joined
+    assert "MERGE (n:CodeGraph" in joined
+    assert "MERGE (n:File" in joined
+    assert "MERGE (n:Evidence" in joined
     assert "MERGE (f)-[:DECLARES" in joined
     assert "MERGE (s)-[:SCOPES" in joined
-    assert "MERGE (ev)-[e:EVIDENCES" in joined
+    assert "MERGE (src)-[r:EVIDENCES" in joined
+
+
+def test_neo4j_graph_store_rejects_unsafe_identifiers() -> None:
+    from migration_assistant.adapters.outbound.neo4j_store import (
+        Neo4jGraphStore,
+        NodeModel,
+        UniqueConstraint,
+    )
+
+    with pytest.raises(ValueError, match="Unsafe Neo4j"):
+        UniqueConstraint("bad name", "Project", ("project_id",)).to_cypher()
+
+    tx = MagicMock()
+    with pytest.raises(ValueError, match="Unsafe Neo4j"):
+        Neo4jGraphStore.merge_node(
+            tx,
+            NodeModel("Project`DROP", ("project_id",)),
+            key_values={"project_id": "x"},
+            props={"project_id": "x"},
+        )
