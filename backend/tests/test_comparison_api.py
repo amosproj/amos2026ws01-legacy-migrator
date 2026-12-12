@@ -4,6 +4,7 @@ The comparison itself is covered in ``test_stage_compare.py``; these tests check
 the HTTP contract: stage selection, error codes and that no local paths leak.
 """
 
+import os
 import shutil
 from pathlib import Path
 
@@ -82,6 +83,47 @@ def test_missing_or_broken_run_is_insufficient_data(
     assert body["later"] == {"stage": "step-b", "snapshotId": None}
     assert body["components"] == []
     assert str(tmp_path) not in response.text
+
+
+def _assert_unreadable_later(tmp_path: Path) -> None:
+    response = _post(STAGES)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["state"] == "insufficient_data"
+    assert body["problems"] == ["step-b: cannot read saved run (permission denied)"]
+    assert body["components"] == []
+    assert str(tmp_path) not in response.text
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="root ignores file modes")
+def test_run_folder_without_read_access_is_insufficient_data(tmp_path: Path) -> None:
+    # Like a run created with mode 700 on the host and read by the container user:
+    # checking the files inside raises PermissionError.
+    _earlier(tmp_path)
+    later = _later(tmp_path)
+    later.chmod(0o000)
+    try:
+        _assert_unreadable_later(tmp_path)
+    finally:
+        later.chmod(0o700)
+
+
+def test_unreadable_run_file_is_insufficient_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _earlier(tmp_path)
+    later = _later(tmp_path)
+    read_text = Path.read_text
+
+    def deny_later(path: Path, *args, **kwargs) -> str:
+        if path.parent == later:
+            raise PermissionError(13, "Permission denied", str(path))
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny_later)
+
+    _assert_unreadable_later(tmp_path)
 
 
 def test_run_filed_under_the_wrong_stage_is_insufficient_data(tmp_path: Path) -> None:
