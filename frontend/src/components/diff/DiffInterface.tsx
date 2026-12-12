@@ -83,7 +83,7 @@ const COUNT_KEY: Record<ChangeStatus, keyof ChangeCounts> = {
   unchanged: 'unchanged',
 };
 
-// Relationships are compared as a set: they can only be added, removed or unchanged.
+// Relationships are compared as counts per key: they can only be added, removed or unchanged.
 const RELATIONSHIP_STATUSES: ReadonlySet<ChangeStatus> = new Set(['added', 'removed', 'unchanged']);
 
 const CATEGORY_LABELS: Record<FileCategory, string> = {

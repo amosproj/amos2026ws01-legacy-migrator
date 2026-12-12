@@ -58,13 +58,13 @@ None (feature ticket). Depends in practice on #159 for stage, component and file
 
 ## Current state
 
-Status: backend API, Compose mount and CI fix committed on PR #194 (last f517f08). Not committed: frontend
-(plan step 3: `DiffInterface` calls `POST /api/comparison` through `services/stageComparisonApi.ts`, nav tab
-"Stage Comparison") and the fix for the browser-test 500 (unreadable saved runs are now `insufficient_data`,
-read access documented in `backend/README.md` and `Documentation/containers.md`). Backend and frontend checks
-pass. Next step: developer runs `chmod -R o+rX` on the local runs, repeats the browser test against the
-container, then commits.
-Blockers: Neo4j-backed loading (plan step 4) waits for #159.
+Status: backend API, Compose mount, frontend and the unreadable-runs fix committed on PR #194 (last
+3855455). Not committed: "In the app" section and new title in `Documentation/stage-comparison.md`
+(plan step 6), relationship comment in `DiffInterface.tsx` aligned with the doc, this file's updates. Plan
+steps 4 and 5 moved to a follow-up PR after #196 (see Decisions). The browser test after `chmod -R o+rX`
+passed against the rebuilt backend. All plan steps are done or moved. Next step: developer commits, then runs
+`python3 scripts/work_package.py finish` before marking PR #194 ready for review.
+Blockers: none for PR #194; the follow-up waits for #196 (#159).
 
 ## Plan
 
@@ -82,10 +82,12 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
 - [x] 3. Frontend: reuse the #97 stage selection, call the API, replace mock results, show loading,
   errors and insufficient data; frontend tests. Client `frontend/src/services/stageComparisonApi.ts`, types
   `frontend/src/types/stageComparison.ts`, view `frontend/src/components/diff/DiffInterface.tsx`.
-- [ ] 4. Replace the body of `load_stage_for` with Neo4j reads once #159 persists stage, component and file
-  context; retrieve commit-pinned source evidence through the agreed approach.
-- [ ] 5. Run the workflow in the containerized stack; end-to-end test step-05 → step-06 on persisted data.
-- [ ] 6. Document the comparison workflow and its current limitations.
+- [x] 4. moved to follow-up (after #196): Replace the body of `load_stage_for` with Neo4j reads once #159
+  persists stage, component and file context; retrieve commit-pinned source evidence through the agreed
+  approach.
+- [x] 5. moved to follow-up (after #196): Run the workflow in the containerized stack; end-to-end test
+  step-05 → step-06 on persisted data.
+- [x] 6. Document the comparison workflow and its current limitations.
 
 ## Decisions
 
@@ -178,6 +180,18 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   `str(error)`, so no host or container path reaches the response. `stage_compare.py` stays unchanged.
   Rejected: changing the image's UID or the ingestion's folder mode (outside this ticket); the fix is
   documented as `chmod -R o+rX <runs dir>` instead.
+- 2026-12-12 – PR #194 delivers the backend API (`POST /api/comparison`), the Docker Compose mount of saved
+  runs and the frontend view; it is "Part of #161", so #161 stays open. Plan steps 4 (Neo4j source and
+  commit-pinned source retrieval) and 5 (containerized end-to-end test step-05 → step-06 on persisted data)
+  move to a follow-up PR after PR #196 (#159) is merged. – Both need stage, component and file context in
+  Neo4j, which only #196 provides; waiting would hold back the finished, reviewed API, Docker and frontend
+  work. Until then the comparison reads saved runs from `COMPARISON_RUNS_DIR`, and the acceptance criteria
+  on Neo4j-backed data, source retrieval and the end-to-end test remain open on #161.
+- 2026-12-12 – Supersedes the wording "Relationships are compared as a set" in the "–" for relationship
+  counts entry above: relationships are compared as counts per key (as in the Decisions section of
+  `Documentation/stage-comparison.md`), so going from 1 to 2 copies of a key is one addition. They still
+  only get added, removed or unchanged, so the "–" display stays as decided. The matching comment in
+  `DiffInterface.tsx` (`RELATIONSHIP_STATUSES`) now says "compared as counts per key".
 
 ## Validation log
 
@@ -254,6 +268,23 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
 - 2026-12-12 – `backend/`: `uv run --locked pytest -ra` – 296 passed, 29 skipped, 4 warnings (same skips and
   graphify warnings as before); `uv run --locked ruff check`, `ruff format --check`, `ty check` – all passed.
   Not run: the browser test again after `chmod -R o+rX` (developer).
+- 2026-12-12 – Docs (plan step 6): `Documentation/stage-comparison.md` renamed to "Stage comparison (CLI and
+  app)" and given an "In the app" section (using the Stage Comparison tab, saved runs via
+  `COMPARISON_RUNS_DIR` with a link to `containers.md#saved-runs-for-the-stage-comparison`, the
+  `chmod -R o+rX` note, current limits: relationships only added/removed, evidence not linked, Neo4j source
+  after #159 / PR #196). Repo root: `grep -rn -i 'stage-comparison-cli\|stage-comparison.md#'` without
+  `node_modules` and `.git` – no matches, so no link used the old heading anchor. UI steps checked against
+  `Navbar.tsx` (Comparison selector) and `DiffInterface.tsx` ("Compare stages" button). Not checked: the
+  Markdown rendered on GitHub.
+- 2026-12-12 – `frontend/`, after aligning the relationship comment in `DiffInterface.tsx`: same
+  `node:22-alpine` setup (Node v22.24.0, existing `sunset-fe-node-modules` volume, no `npm ci`):
+  `npm run lint` – passed; `npm run typecheck` – passed; `npm test` – 14 files, 93 tests passed.
+  Not run: `npm run build`, Node 20, browser check.
+- 2026-12-12 – Browser test repeated (developer) after `chmod -R o+rX` on the saved runs, with the rebuilt
+  backend container: Stage Comparison tab, "Compare stages" step-05 → step-06 – full `ready` result:
+  5 components, 65 files, 298 symbols, 296 relationships; catalog-service added, monolith modified with
+  20 moved and 9 moved + modified files. Same counts as the TestClient call on 2026-12-10. Resolves the
+  HTTP 500 from the earlier browser test.
 
 ## Noticed, out of scope
 
