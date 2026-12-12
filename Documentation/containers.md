@@ -40,6 +40,13 @@ Without saved runs for a stage, `POST /api/comparison` answers with state
 folder does not exist, Docker creates it empty. This mount is interim: it goes
 away once the comparison reads from Neo4j (#159, PR #196).
 
+The backend container runs as UID 10001, so the saved runs must be readable by
+that user. The ingestion creates each run folder with mode `700`; before
+mounting runs, make them readable, for example
+`chmod -R o+rX <runs dir>` with the folder from `COMPARISON_RUNS_HOST_DIR`.
+Unreadable runs are answered with state `insufficient_data` and a problem such
+as `step-05: cannot read saved run (permission denied)`.
+
 ## Published images
 
 | Image | Build context |

@@ -58,11 +58,12 @@ None (feature ticket). Depends in practice on #159 for stage, component and file
 
 ## Current state
 
-Status: backend API (d340019) and Compose mount (7fa8d6b) committed on PR #194. CI fix for "Compose
-configuration and bind mounts" (default mount source now the tracked `backend/comparison-runs/`) done and
-validated locally on a clean worktree. Not committed; developer reviews and commits.
-Next step: after the developer's commit and green CI, plan step 3 (frontend: call `POST /api/comparison`
-from the #97 stage selection).
+Status: backend API, Compose mount and CI fix committed on PR #194 (last f517f08). Not committed: frontend
+(plan step 3: `DiffInterface` calls `POST /api/comparison` through `services/stageComparisonApi.ts`, nav tab
+"Stage Comparison") and the fix for the browser-test 500 (unreadable saved runs are now `insufficient_data`,
+read access documented in `backend/README.md` and `Documentation/containers.md`). Backend and frontend checks
+pass. Next step: developer runs `chmod -R o+rX` on the local runs, repeats the browser test against the
+container, then commits.
 Blockers: Neo4j-backed loading (plan step 4) waits for #159.
 
 ## Plan
@@ -78,8 +79,9 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   `docker-compose.tester.yml` gets `COMPARISON_RUNS_DIR=/app/compare` and a read-only bind mount of
   `${COMPARISON_RUNS_HOST_DIR:-./backend/code-ingestion-pipeline/.cache/compare}`; both variables documented
   in `backend/README.md` and `Documentation/containers.md`. Interim until #159 / PR #196.
-- [ ] 3. Frontend: reuse the #97 stage selection, call the API, replace mock results, show loading,
-  errors and insufficient data; frontend tests.
+- [x] 3. Frontend: reuse the #97 stage selection, call the API, replace mock results, show loading,
+  errors and insufficient data; frontend tests. Client `frontend/src/services/stageComparisonApi.ts`, types
+  `frontend/src/types/stageComparison.ts`, view `frontend/src/components/diff/DiffInterface.tsx`.
 - [ ] 4. Replace the body of `load_stage_for` with Neo4j reads once #159 persists stage, component and file
   context; retrieve commit-pinned source evidence through the agreed approach.
 - [ ] 5. Run the workflow in the containerized stack; end-to-end test step-05 → step-06 on persisted data.
@@ -134,6 +136,48 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   through the read-only bind mount; without the entry, `docker build backend` would send every copied run
   as build context (slower builds, never used by the Dockerfile, which copies only named folders). Resolves
   the matching item under "Noticed, out of scope".
+- 2026-12-12 – The view compares `comparison.legacy.stepId` → `comparison.target.stepId` of the active #97
+  comparison (`useComparison`); no second stage picker. The result covers all components of both stages,
+  also for the single-component #97 comparisons (`catalog-monolith-to-service`,
+  `monolith-step-05-to-step-06`), which therefore show the same step-05 → step-06 result. – The backend
+  compares whole stages. Rejected: filtering components to the selection's members (the cross-repo
+  comparison names different repositories per side, so it would hide changes).
+- 2026-12-12 – The comparison runs on a "Compare stages" button, not on selection. – The real step-05 →
+  step-06 body is about 520 KB; browsing comparisons should not trigger requests. Same interaction as the
+  former "Explain changes" button.
+- 2026-12-12 – View state is one record per stage pair (`loading` / `error` / `done`), so a response always
+  lands on the pair that asked for it and switching back shows the cached result; requests are aborted on
+  unmount. Replaces the mock's four per-(comparison, component) maps.
+- 2026-12-12 – The parser types only displayed fields (drops observation ids and content hashes) and returns
+  a union: for `insufficient_data` it keeps only stages and problems, so the UI cannot render a change from
+  that state even if a body carried lists. Any unexpected shape throws one message
+  ("…returned an invalid stage comparison.").
+- 2026-12-12 – 503 is shown as "Comparison data is not configured on the server (HTTP 503)" plus the
+  backend detail; other HTTP and network errors keep the shared `http.ts` messages.
+- 2026-12-12 – Relationship counts show "–" for modified/moved/moved_modified. – Relationships are compared
+  as a set (only added/removed/unchanged); a 0 would suggest these statuses were checked. Unmapped
+  relationships are shown as a notice ("not compared and not shown as changes").
+- 2026-12-12 – Lists are grouped per component like the backend counts: relationships by source component,
+  else target component; symbols and relationships without a component go to an "External symbols" card.
+- 2026-12-12 – Evidence is shown as returned (`git:<repo>@<sha>:<path>#L…`), SHA shortened to 8 characters,
+  full text in `title`; no links yet. – The agreed source retrieval approach belongs to plan step 4.
+- 2026-12-12 – Removed the component pair selector and the "not same repository" card from `DiffInterface`;
+  they only served the mock Git diff. Heading renamed to "Stage comparison" (`App.test.tsx` adjusted, also
+  the cross-repo assertion now checks the earlier/later stages). The nav label "Git Comparisons" is unchanged.
+- 2026-12-12 – Supersedes "nav label unchanged" above (developer's request): the nav label of the `diff`
+  view is now "Stage Comparison" in `services/viewRouting.ts`; route `/diff` and view id `diff` stay, so
+  existing links keep working. `App.test.tsx` finds the tab by the new label; the `frontend/README.md`
+  feature list now describes the stage comparison instead of the former mock Git diff workflow.
+- 2026-12-12 – `load_stage_for` turns any `OSError` while listing or loading a stage's run into
+  `StageDataError` with the single problem `cannot read saved run (<reason>)` (`permission denied` for
+  `PermissionError`, otherwise the lowercased `strerror`); the endpoint prefixes the stage, e.g.
+  `step-05: cannot read saved run (permission denied)`. A `StageDataError` that `load_stage` raised from an
+  `OSError` ("unreadable data: …") is rewritten the same way. – Fixes the browser-test 500: run folders are
+  mode 700 (`tempfile.mkdtemp`) and the container user UID 10001 cannot read them, and `Path.is_file` in
+  `load_stage`'s file check raises `PermissionError` outside its `try`. The message is built without
+  `str(error)`, so no host or container path reaches the response. `stage_compare.py` stays unchanged.
+  Rejected: changing the image's UID or the ingestion's folder mode (outside this ticket); the fix is
+  documented as `chmod -R o+rX <runs dir>` instead.
 
 ## Validation log
 
@@ -184,6 +228,32 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   -f <scratchpad>/ctx.Dockerfile backend` (busybox, `COPY . /ctx`, `find /ctx -path "*comparison-runs*"`) –
   `find` printed nothing, so the folder is excluded from the build context; temporary file removed. The real
   backend image was not rebuilt.
+- 2026-12-12 – `frontend/`: no Linux Node in this WSL, so all checks ran in `node:22-alpine` (image of
+  `frontend/Dockerfile`, Node v22.24.0) with the checkout bind-mounted and `node_modules` in a Docker volume:
+  `npm ci`, then `npm run lint` – passed; `npm run typecheck` – passed; `npm test` – 14 files, 93 tests
+  passed (one act() warning from the untouched `LegalNotices.test.tsx`); `npm run build` – passed (existing
+  chunk-size warning); `dist/` removed afterwards. Node 20 (second CI matrix entry) not run. New tests:
+  `stageComparisonApi.test.ts` (request body and URL, ready parsing, insufficient_data drops lists, 9 invalid
+  payloads, 503 `ApiError`, unreachable backend) and `DiffInterface.test.tsx` (ready with counts, categories,
+  lists and evidence; stage pair switch and cache; insufficient_data; 503, 500 and invalid payload; loading).
+  All fetch-mocked; fixture in `src/test/stageComparisonFixtures.ts` follows the real step-05 → step-06 body
+  (fields checked against a TestClient response with `COMPARISON_RUNS_DIR=code-ingestion-pipeline/.cache/compare`).
+  Not run: the view in a browser against the backend.
+- 2026-12-12 – `frontend/`, same `node:22-alpine` container setup as above, after renaming the nav label:
+  `npm run lint` – passed; `npm run typecheck` – passed; `npm test` – 14 files, 93 tests passed;
+  `npm run build` – passed (existing chunk-size warning); `dist/` removed. Node 20 and a browser check not run.
+- 2026-12-12 – Browser test (developer) against the Compose backend with
+  `COMPARISON_RUNS_HOST_DIR=./backend/code-ingestion-pipeline/.cache/compare`: "Compare stages" step-05 →
+  step-06 – HTTP 500, `PermissionError` reading `/app/compare/step-05/<run>/snapshot-identity.json`.
+  Cause: ingestion run folders have mode 700, the container runs as UID 10001. Led to the decision above.
+- 2026-12-12 – `backend/`: `uv run --locked pytest tests/test_comparison_api.py -q` – 15 passed. New:
+  `test_run_folder_without_read_access_is_insufficient_data` (run folder `chmod 000`, skipped as root; ran
+  here) and `test_unreadable_run_file_is_insufficient_data` (`Path.read_text` raises `PermissionError` for
+  the later run); both expect `200`, `insufficient_data`, problems
+  `["step-b: cannot read saved run (permission denied)"]` and no `tmp_path` in the body.
+- 2026-12-12 – `backend/`: `uv run --locked pytest -ra` – 296 passed, 29 skipped, 4 warnings (same skips and
+  graphify warnings as before); `uv run --locked ruff check`, `ruff format --check`, `ty check` – all passed.
+  Not run: the browser test again after `chmod -R o+rX` (developer).
 
 ## Noticed, out of scope
 
@@ -192,6 +262,15 @@ Blockers: Neo4j-backed loading (plan step 4) waits for #159.
   belongs to plan steps 5 and 6 of this ticket (or disappears with Neo4j loading).
   (2026-12-11: done in plan step 2a.)
 - `backend/README.md` API table does not list `POST /api/comparison` yet (plan step 6).
+  (2026-12-12: added.)
 - `backend/.dockerignore` does not exclude `comparison-runs/`: runs copied there are sent with the
   `docker build backend` context (not copied into the image, only slower builds). Consider adding it.
   (2026-12-11: done, see Decisions.)
+- With the stage comparison in `DiffInterface`, the frontend no longer uses `services/diffApi.ts`
+  (`explainDiff`, `listRepositories`) or `DiffExplanation`, `DiffFile`, `DiffRequest`, `Repository` in
+  `types/diff.ts` (`RepositoryProvider` is still used); the backend mocks `POST /api/diff/explain` and
+  `GET /api/repositories` have no frontend caller. `pairComparisonMembers` and `ComponentComparisonPair`
+  are only used by `comparisons.test.ts`. Not deleted in this PR.
+- The nav label "Git Comparisons" (`services/viewRouting.ts`) no longer describes the view (stage comparison).
+  (2026-12-12: renamed to "Stage Comparison", see Decisions.)
+- `LegalNotices.test.tsx` logs an act() warning ("closes when the close button is clicked").
