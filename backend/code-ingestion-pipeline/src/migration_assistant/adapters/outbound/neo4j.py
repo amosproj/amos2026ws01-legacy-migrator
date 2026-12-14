@@ -4,7 +4,7 @@ import json
 from hashlib import sha256
 from typing import Any, LiteralString, cast
 
-from neo4j import Driver, ManagedTransaction
+from neo4j import Driver, ManagedTransaction, Record
 
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from shared_contracts.records import (
@@ -23,6 +23,38 @@ _FACT_TYPES: dict[LiteralString, type[EntityFact]] = {
     "ExternalSymbolObservation": ExternalSymbolObservationFact,
     "UnresolvedSymbolObservation": UnresolvedSymbolObservationFact,
 }
+
+
+def _read_properties(properties: dict[str, Any]) -> dict[str, Any]:
+    values = {}
+    source_span = {}
+    for key, value in properties.items():
+        if key.startswith("span_"):
+            source_span[key.removeprefix("span_")] = value
+        elif key == "original_edge_json":
+            values["original_edge"] = json.loads(value)
+        else:
+            values[key] = value
+    if source_span:
+        values["source_span"] = source_span
+    return values
+
+
+def _read_entity(properties: dict[str, Any]) -> EntityFact:
+    fact_type = _FACT_TYPES.get(properties.get("record_type"))
+    if fact_type is None:
+        raise ValueError("Unknown observation record type in Neo4j")
+    return fact_type.model_validate(_read_properties(properties))
+
+
+def _read_relationship(record: Record) -> RelationshipFact:
+    values = _read_properties(record["properties"])
+    return RelationshipFact(
+        **values,
+        relationship_type=record["relationship_type"],
+        source_observation_id=record["source_id"],
+        target_observation_id=record["target_id"],
+    )
 
 
 class Neo4jPersistenceWriter:
@@ -173,21 +205,7 @@ class Neo4jPersistenceWriter:
             snapshot_id=snapshot_id,
             database_="neo4j",
         )
-        entities = {}
-        for record in records:
-            properties = record["properties"]
-            values = {
-                key: value for key, value in properties.items() if not key.startswith("span_")
-            }
-            if values["record_type"] == "SymbolObservation":
-                values["source_span"] = {
-                    key.removeprefix("span_"): value
-                    for key, value in properties.items()
-                    if key.startswith("span_")
-                }
-            fact = _FACT_TYPES[values["record_type"]].model_validate(values)
-            entities[fact.record_id] = fact
-        return entities
+        return {fact.record_id: fact for fact in (_read_entity(r["properties"]) for r in records)}
 
     def load_relationships(self, snapshot_id: str) -> dict[str, RelationshipFact]:
         """Reconstruct one snapshot's relationship facts from edges and their endpoints."""
@@ -201,28 +219,40 @@ class Neo4jPersistenceWriter:
             snapshot_id=snapshot_id,
             database_="neo4j",
         )
+        return {fact.record_id: fact for fact in map(_read_relationship, records)}
+
+    def load_observation_neighbors(
+        self, snapshot_id: str, observation_id: str
+    ) -> RelationshipHandoffResult:
+        """Read the selected observation and its incident facts in one snapshot."""
+        records, _, _ = self.driver.execute_query(
+            "MATCH (selected:Observation {snapshot_id: $snapshot_id, "
+            "observation_id: $observation_id}) "
+            "OPTIONAL MATCH (selected)-[r]-(neighbor:Observation {snapshot_id: $snapshot_id}) "
+            "WHERE r.snapshot_id = $snapshot_id "
+            "RETURN properties(selected) AS selected, properties(neighbor) AS neighbor, "
+            "properties(r) AS properties, type(r) AS relationship_type, "
+            "startNode(r).observation_id AS source_id, endNode(r).observation_id AS target_id",
+            snapshot_id=snapshot_id,
+            observation_id=observation_id,
+            routing_="r",
+            database_="neo4j",
+        )
+        entities = {}
         relationships = {}
+        if records:
+            selected = _read_entity(records[0]["selected"])
+            entities[selected.record_id] = selected
         for record in records:
-            properties = record["properties"]
-            values = {
-                key: value
-                for key, value in properties.items()
-                if not key.startswith("span_") and key != "original_edge_json"
-            }
-            values.update(
-                relationship_type=record["relationship_type"],
-                source_observation_id=record["source_id"],
-                target_observation_id=record["target_id"],
-            )
-            span = {
-                key.removeprefix("span_"): value
-                for key, value in properties.items()
-                if key.startswith("span_")
-            }
-            if span:
-                values["source_span"] = span
-            if "original_edge_json" in properties:
-                values["original_edge"] = json.loads(properties["original_edge_json"])
-            fact = RelationshipFact.model_validate(values)
-            relationships[fact.record_id] = fact
-        return relationships
+            if record["neighbor"] is not None:
+                neighbor = _read_entity(record["neighbor"])
+                entities[neighbor.record_id] = neighbor
+                relationship = _read_relationship(record)
+                relationships[relationship.record_id] = relationship
+        return RelationshipHandoffResult(
+            snapshot_id=snapshot_id,
+            entity_count=len(entities),
+            relationship_count=len(relationships),
+            all_entities=entities,
+            all_relationships=relationships,
+        )

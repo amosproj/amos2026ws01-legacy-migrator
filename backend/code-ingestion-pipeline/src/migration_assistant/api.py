@@ -23,7 +23,7 @@ from migration_assistant.domain.pipeline import (
 from migration_assistant.domain.reference_source import ReferenceSourceConfig
 from migration_assistant.domain.sources import LoadResult
 
-__all__ = ["ingest_step", "load_snapshot", "persist_handoff"]
+__all__ = ["ingest_step", "load_observation_neighbors", "load_snapshot", "persist_handoff"]
 
 
 def ingest_step(
@@ -75,6 +75,12 @@ def load_snapshot(snapshot_id: str) -> RelationshipHandoffResult:
         all_entities=entities,
         all_relationships=relationships,
     )
+
+
+def load_observation_neighbors(snapshot_id: str, observation_id: str) -> RelationshipHandoffResult:
+    """Load one observation and its direct neighbors from the requested snapshot."""
+    with _persistence_writer() as writer:
+        return writer.load_observation_neighbors(snapshot_id, observation_id)
 
 
 @contextmanager

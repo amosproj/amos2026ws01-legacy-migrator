@@ -7,8 +7,9 @@ from typing import Self
 from pydantic import ValidationError
 
 from shared_contracts.source_file import SourceFile
+from shared_contracts.source_span import SourceSpan
 
-from .source_fragments import FragmentPosition, SourceFragmentError
+from .source_fragments import FragmentPosition, SourceFragmentError, pinned_source_url
 
 
 class LoaderFragmentFetcher:
@@ -17,6 +18,7 @@ class LoaderFragmentFetcher:
     def __init__(self, files: Iterable[SourceFile]) -> None:
         self._files: dict[tuple[str, str, str], SourceFile] = {}
         self._revisions: dict[tuple[str, str], str] = {}
+        self._public_urls: dict[tuple[str, str, str], set[str]] = {}
         for file in files:
             key = (file.stage, file.repo_id, file.path)
             if key in self._files:
@@ -27,6 +29,8 @@ class LoaderFragmentFetcher:
             if revision != file.commit_sha:
                 raise ValueError(f"multiple revisions for {file.repo_id} in {file.stage}")
             self._files[key] = file
+            pinned_file = (file.repo_id, file.commit_sha, file.path)
+            self._public_urls.setdefault(pinned_file, set()).add(file.public_url.rstrip("/"))
         if not self._files:
             raise ValueError("source export contains no files")
 
@@ -64,3 +68,12 @@ class LoaderFragmentFetcher:
                 f"but the position references {position.commit_sha}",
             )
         return file
+
+    def source_url(self, span: SourceSpan) -> str | None:
+        """Resolve a known pinned file's link using export metadata across stages."""
+        urls = self._public_urls.get((span.repo_id, span.commit_sha, span.path))
+        if urls and len(urls) == 1:
+            (public_url,) = urls
+            if public_url:
+                return pinned_source_url(span, public_url)
+        return None
