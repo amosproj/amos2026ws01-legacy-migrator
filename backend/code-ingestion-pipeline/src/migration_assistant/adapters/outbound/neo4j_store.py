@@ -170,7 +170,7 @@ class Neo4jGraphStore:
         *,
         key_values: PropMap,
         props: PropMap,
-        replace_props: bool = True,
+        replace_props: bool = False,
     ) -> None:
         label = _ident(model.label, "node label")
         key_clause, params = _prop_map("k", model.key_fields, fixed=key_values)
@@ -189,7 +189,7 @@ class Neo4jGraphStore:
         *,
         fixed_keys: PropMap | None = None,
         props_field: str = "props",
-        replace_props: bool = True,
+        replace_props: bool = False,
     ) -> None:
         if not rows:
             return
