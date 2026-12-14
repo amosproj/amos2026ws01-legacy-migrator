@@ -107,7 +107,7 @@ export const SourceEvidenceCard: React.FC<SourceEvidenceCardProps> = ({
               onClick={onExplore}
               className="text-[11px] font-mono font-medium text-[#171717] hover:bg-[#171717] hover:text-white px-2 py-0.5 rounded-[4px] border border-[#d4d4d4] transition-colors"
             >
-              Explore relationships
+              View Graph Node
             </button>
           ) : (
             <span className="text-[11px] font-mono text-[#737373]">Relationships unavailable</span>

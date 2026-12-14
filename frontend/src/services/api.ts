@@ -50,8 +50,8 @@ function isSourceSpan(value: unknown): value is SourceSpan {
     typeof value.endLine === 'number' && Number.isSafeInteger(value.endLine) && value.endLine >= value.startLine;
 }
 
-export function pinnedGithubUrl(githubUrl: unknown, position?: SourceSpan): string | undefined {
-  if (typeof githubUrl !== 'string' || !position) return;
+function pinnedGithubUrl(githubUrl: unknown, position: SourceSpan): string | undefined {
+  if (typeof githubUrl !== 'string') return;
   try {
     const url = new URL(githubUrl);
     const [, owner, ...file] = decodeURIComponent(url.pathname).split('/');

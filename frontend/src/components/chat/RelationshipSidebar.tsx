@@ -1,5 +1,4 @@
-import { X } from 'lucide-react';
-import { pinnedGithubUrl } from '../../services/api';
+import { ArrowDownLeft, ArrowUpRight, X } from 'lucide-react';
 import type { SymbolNeighbor, SymbolSummary } from '../../types/chat';
 
 export type RelationshipLookup =
@@ -16,38 +15,37 @@ interface RelationshipSidebarProps {
   onClose: () => void;
 }
 
+const edgeSections = [
+  { direction: 'incoming', title: 'Incoming', Icon: ArrowDownLeft },
+  { direction: 'outgoing', title: 'Outgoing', Icon: ArrowUpRight },
+];
+
+const sourceStatusLabels = {
+  source_backed: 'Source-backed',
+  external: 'External symbol',
+  unresolved: 'Unresolved symbol',
+};
+
 export function RelationshipSidebar({ symbol, stage, lookup, onSelect, onRetry, onClose }: RelationshipSidebarProps) {
-  const { sourceSpan } = symbol;
-  const repoId = sourceSpan?.repoId ?? symbol.repoId;
-  const githubUrl = pinnedGithubUrl(symbol.githubUrl, sourceSpan);
-  const sourceLocation = sourceSpan && (
-    sourceSpan.startLine === sourceSpan.endLine
-      ? `${sourceSpan.path}:${sourceSpan.startLine}`
-      : `${sourceSpan.path}:${sourceSpan.startLine}–${sourceSpan.endLine}`
-  );
+  const repoId = symbol.sourceSpan?.repoId ?? symbol.repoId;
 
   return (
-    <aside aria-label="Relationships" className="shrink-0 max-h-[45%] overflow-y-auto border-t border-[#ebebeb] bg-white p-4 text-xs sm:max-h-none sm:w-72 sm:border-t-0 sm:border-l">
+    <aside aria-label="View Graph Node" className="shrink-0 max-h-[50%] overflow-y-auto border-t border-[#ebebeb] bg-white p-4 text-xs sm:max-h-none sm:w-80 sm:border-t-0 sm:border-l lg:w-88">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="font-semibold">Relationships</h2>
+        <h2 className="font-semibold">View Graph Node</h2>
         <button type="button" onClick={onClose} aria-label="Close relationships" className="rounded p-1 hover:bg-[#f5f5f5]">
           <X className="h-4 w-4" />
         </button>
       </div>
-      <h3 className="break-all text-sm font-semibold">{symbol.name}</h3>
-      <p className="mt-1 text-[#737373]">{stage ? `${symbol.kind} · ${stage}` : symbol.kind}</p>
+      <h3 className="mb-1 font-medium text-[#737373]">Selected Node</h3>
+      <p className="break-all text-sm font-semibold">{symbol.name}</p>
+      <p className="mt-1 text-[#737373]">
+        {[symbol.kind, stage, sourceStatusLabels[symbol.sourceStatus]].filter(Boolean).join(' · ')}
+      </p>
       {repoId && <p className="mt-1 break-all font-mono">{repoId}</p>}
-      {sourceLocation && (
-        <p className="mt-1 break-all font-mono">
-          {githubUrl ? (
-            <a href={githubUrl} target="_blank" rel="noopener noreferrer" className="text-[#0969da] hover:underline">
-              {sourceLocation}
-            </a>
-          ) : sourceLocation}
-        </p>
-      )}
 
       <div className="mt-4 border-t border-[#ebebeb] pt-3">
+        <h3 className="mb-2 font-semibold">Relationships</h3>
         {lookup.status === 'loading' && <p role="status">Loading relationships…</p>}
         {(lookup.status === 'missing' || lookup.status === 'failed') && <p role="status">{lookup.message}</p>}
         {lookup.status === 'failed' && (
@@ -56,22 +54,45 @@ export function RelationshipSidebar({ symbol, stage, lookup, onSelect, onRetry, 
           </button>
         )}
         {lookup.status === 'ready' && (
-          lookup.neighbors.length === 0 ? <p role="status">No direct relationships.</p> : (
-            <ul className="space-y-2">
-              {lookup.neighbors.map(({ symbol: neighbor, relationships }) => (
-                <li key={neighbor.observationId}>
-                  <button
-                    type="button"
-                    onClick={() => onSelect(neighbor)}
-                    className="w-full break-all rounded border border-[#ebebeb] px-2 py-1.5 text-left hover:bg-[#f5f5f5]"
-                  >
-                    <span className="block font-medium">{neighbor.name}</span>
-                    <span className="block text-[#737373]">{relationships.map(({ label }) => label).join(' · ')}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )
+          lookup.neighbors.length === 0 ? <p role="status">No direct relationships.</p> :
+            <div className="space-y-4">
+              {edgeSections.map(({ direction, title, Icon }) => {
+                const neighbors = lookup.neighbors
+                  .map(({ symbol, relationships }) => ({
+                    symbol,
+                    relationships: relationships.filter((edge) => edge.direction === direction),
+                  }))
+                  .filter(({ relationships }) => relationships.length > 0);
+
+                return (
+                  <section key={direction} aria-label={title}>
+                    <h4 className="mb-2 flex items-center gap-1.5 font-semibold">
+                      <Icon aria-hidden="true" className="h-4 w-4" />
+                      {title}
+                    </h4>
+                    {neighbors.length === 0 ? <p className="text-[#737373]">No {direction} edges.</p> : (
+                      <ul className="space-y-2">
+                        {neighbors.map(({ symbol: neighbor, relationships }) => (
+                          <li key={neighbor.observationId}>
+                            <button
+                              type="button"
+                              onClick={() => onSelect(neighbor)}
+                              className="w-full break-all rounded border border-[#ebebeb] px-2 py-1.5 text-left hover:bg-[#f5f5f5]"
+                            >
+                              <span className="font-medium">{neighbor.name}</span>
+                              <span className="ml-2 text-[#737373]">{neighbor.kind}</span>
+                              <span className="block text-[#737373]">
+                                {relationships.map(({ label }) => label.replace(/ \((incoming|outgoing)\)$/, '')).join(' · ')}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
         )}
       </div>
     </aside>

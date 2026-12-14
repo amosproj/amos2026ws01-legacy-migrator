@@ -270,10 +270,10 @@ export const ChatInterface: React.FC = () => {
     }
   };
 
-  const exploreEvidence = ({ symbol, position, githubUrl }: SourceEvidence) => {
+  const exploreEvidence = ({ symbol, position }: SourceEvidence) => {
     if (!symbol) return;
     const { stage, ...sourceSpan } = position;
-    selectSymbol({ sourceSpan, githubUrl, ...symbol }, symbol.snapshotId, stage);
+    selectSymbol({ sourceSpan, ...symbol }, symbol.snapshotId, stage);
   };
 
   const hasUserMessage = currentThread.messages.some((message) => message.role === 'user');

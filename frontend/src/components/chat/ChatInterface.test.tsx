@@ -213,6 +213,7 @@ describe('ChatInterface', () => {
           relationships: [
             { type: 'CALLS', direction: 'outgoing', label: 'Calls' },
             { type: 'CALLS', direction: 'incoming', label: 'Called by' },
+            { type: 'RELATED_TO', direction: 'incoming', label: 'Related to (incoming)' },
           ],
         }],
       }))
@@ -229,12 +230,19 @@ describe('ChatInterface', () => {
 
     const links = evidenceLinks(container);
     expect(links.map((link) => link.getAttribute('href'))).toEqual([githubUrl, githubUrl]);
-    const [first, second] = links.map((link) => buttonWithText(link.parentElement!, 'Explore relationships'));
+    const [first, second] = links.map((link) => buttonWithText(link.parentElement!, 'View Graph Node'));
 
     await act(async () => first.click());
     const sidebar = relationshipSidebar(container);
+    expect(sidebar.getAttribute('aria-label')).toBe('View Graph Node');
+    expect(Array.from(sidebar.querySelectorAll('h3'), (heading) => heading.textContent))
+      .toEqual(['Selected Node', 'Relationships']);
     expect(sidebar.textContent).toContain(resource.name);
     expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
+    expect(sidebar.textContent).toContain('Source-backed');
+    expect(sidebar.textContent).not.toContain(position.path);
+    expect(sidebar.textContent).not.toContain(position.commitSha.slice(0, 8));
+    expect(sidebar.querySelector('a')).toBeNull();
     expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(resource));
 
     await act(async () => second.click());
@@ -242,11 +250,19 @@ describe('ChatInterface', () => {
     expect(sidebar.textContent).toContain(method.name);
     expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
     expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(method));
-    const neighbor = buttonWithText(sidebar, external.name);
-    expect(neighbor.textContent).toContain('Calls');
-    expect(neighbor.textContent).toContain('Called by');
+    const incoming = sidebar.querySelector<HTMLElement>('section[aria-label="Incoming"]')!;
+    const outgoing = sidebar.querySelector<HTMLElement>('section[aria-label="Outgoing"]')!;
+    const incomingNeighbor = buttonWithText(incoming, external.name);
+    const outgoingNeighbor = buttonWithText(outgoing, external.name);
+    expect(incomingNeighbor.textContent).toContain('Called by');
+    expect(incomingNeighbor.textContent).toContain('Related to');
+    expect(incomingNeighbor.textContent).not.toContain('(incoming)');
+    expect(incomingNeighbor.textContent).not.toContain('Calls');
+    expect(outgoingNeighbor.textContent).toContain('Calls');
+    expect(outgoingNeighbor.textContent).not.toContain('Called by');
+    expect(outgoingNeighbor.textContent).toContain(external.kind);
 
-    await act(async () => neighbor.click());
+    await act(async () => outgoingNeighbor.click());
     expect(relationshipSidebar(container)).toBe(sidebar);
     expect(sidebar.textContent).toContain(external.name);
     expect(sidebar.textContent).not.toContain(method.name);
@@ -269,7 +285,7 @@ describe('ChatInterface', () => {
     const { container, root } = renderChat();
     await act(async () => enterQuery(container, 'Show the catalog relationships.'));
     const [first, second] = evidenceLinks(container).map((link) =>
-      buttonWithText(link.parentElement!, 'Explore relationships'),
+      buttonWithText(link.parentElement!, 'View Graph Node'),
     );
 
     await act(async () => first.click());
