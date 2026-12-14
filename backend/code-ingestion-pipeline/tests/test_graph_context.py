@@ -908,3 +908,326 @@ def test_context_models_reject_blank_ids_and_fallbacks_do_not_override_sources()
     )
     assert ctx.components[0].origin == "target"
     assert ctx.components[0].migration_role == "legacy"
+
+
+def test_neo4j_store_and_context_merge_defaults_are_additive() -> None:
+    from migration_assistant.adapters.outbound.neo4j_context import (
+        merge_context_tx,
+        prepare_context_payload,
+    )
+    from migration_assistant.adapters.outbound.neo4j_store import (
+        EdgeModel,
+        Neo4jGraphStore,
+        NodeModel,
+    )
+
+    tx = MagicMock()
+    queries: list[tuple[str, dict]] = []
+    tx.run.side_effect = lambda q, **kw: (
+        queries.append((q, kw)) or SimpleNamespace(consume=lambda: None)
+    )
+
+    comp_state = NodeModel("ComponentState", ("snapshot_id", "repo_id"))
+    file_model = NodeModel("File", ("snapshot_id", "file_id"))
+    edge_model = EdgeModel("HAS_FILE", comp_state, file_model, ("snapshot_id",))
+
+    # merge_node defaults to += and only uses = when replace_props=True
+    Neo4jGraphStore.merge_node(
+        tx,
+        comp_state,
+        key_values={"snapshot_id": "s1", "repo_id": "svc"},
+        props={"exposed_port": 8080},
+    )
+    assert "SET n += $props" in queries[-1][0]
+
+    Neo4jGraphStore.merge_node(
+        tx,
+        comp_state,
+        key_values={"snapshot_id": "s1", "repo_id": "svc"},
+        props={"snapshot_id": "s1", "repo_id": "svc", "origin": "target"},
+        replace_props=True,
+    )
+    assert "SET n = $props" in queries[-1][0]
+
+    # merge_nodes defaults to += and only uses = when replace_props=True
+    Neo4jGraphStore.merge_nodes(
+        tx,
+        file_model,
+        [{"file_id": "f1", "extra_props": {"http_route_count": 2}}],
+        fixed_keys={"snapshot_id": "s1"},
+        props_field="extra_props",
+    )
+    assert "SET n += row.extra_props" in queries[-1][0]
+
+    Neo4jGraphStore.merge_nodes(
+        tx,
+        file_model,
+        [{"file_id": "f1", "props": {"snapshot_id": "s1", "file_id": "f1"}}],
+        fixed_keys={"snapshot_id": "s1"},
+        replace_props=True,
+    )
+    assert "SET n = row.props" in queries[-1][0]
+
+    # merge_edge defaults to += and only uses = when replace_props=True
+    Neo4jGraphStore.merge_edge(
+        tx,
+        edge_model,
+        source_values={"snapshot_id": "s1", "repo_id": "svc"},
+        target_values={"snapshot_id": "s1", "file_id": "f1"},
+        edge_values={"snapshot_id": "s1"},
+        props={"role": "config"},
+    )
+    assert "SET r += $props" in queries[-1][0]
+
+    Neo4jGraphStore.merge_edge(
+        tx,
+        edge_model,
+        source_values={"snapshot_id": "s1", "repo_id": "svc"},
+        target_values={"snapshot_id": "s1", "file_id": "f1"},
+        edge_values={"snapshot_id": "s1"},
+        props={"snapshot_id": "s1", "role": "config"},
+        replace_props=True,
+    )
+    assert "SET r = $props" in queries[-1][0]
+
+    # merge_context_tx defaults to additive (+=) for all node merges
+    commit = "a" * 40
+    snapshot_id = "b" * 64
+    entities, relationships = _sample_facts(snapshot_id, commit)
+    context = build_graph_context(
+        snapshot_id=snapshot_id,
+        entities=entities,
+        relationships=relationships,
+        run_id="run-default-additive",
+        project_id="proj-1",
+        stage_id="step-06",
+        sources=[
+            {
+                "repoId": "catalog-service",
+                "path": "src/CatalogResource.java",
+                "commitSha": commit,
+                "origin": "target",
+            }
+        ],
+    )
+    payload = prepare_context_payload(context)
+
+    queries.clear()
+    merge_context_tx(tx, payload)
+    node_queries_default = [q for q, _ in queries if "MERGE (n:" in q]
+    assert node_queries_default
+    assert all("SET n +=" in q for q in node_queries_default)
+    assert not any("SET n =" in q for q in node_queries_default)
+
+    # Explicit replace_props=True replaces snapshot-scoped nodes while keeping shared nodes additive
+    queries.clear()
+    merge_context_tx(tx, payload, replace_props=True)
+    replaced_labels = {
+        q.split("MERGE (n:", 1)[1].split()[0]
+        for q, _ in queries
+        if "MERGE (n:" in q and "SET n =" in q
+    }
+    additive_labels = {
+        q.split("MERGE (n:", 1)[1].split()[0]
+        for q, _ in queries
+        if "MERGE (n:" in q and "SET n +=" in q
+    }
+    assert replaced_labels == {"Snapshot", "ExtractionRun", "ComponentState", "CodeGraph", "File"}
+    assert additive_labels == {"Project", "Stage", "Component", "Commit", "Evidence"}
+
+
+def test_minimal_handoff_dir_preserves_neo4j_run_diagnostics_on_association(
+    monkeypatch, tmp_path
+) -> None:
+    import json
+
+    from migration_assistant.application.graph_context import load_handoff_context_inputs
+    from migration_assistant.domain.pipeline import RelationshipHandoffResult
+
+    commit = "a" * 40
+    identity = compute_snapshot_identity(
+        {"repo-a": commit}, [{"name": "graphify", "version": "0.9.100"}], {}
+    )
+    span_a = SourceSpan(
+        repo_id="repo-a",
+        path="src/Service.java",
+        commit_sha=commit,
+        start_line=1,
+        end_line=8,
+    )
+    sym = SymbolObservationFact(
+        record_id=sha256(b"sym-legacy-handoff").hexdigest(),
+        snapshot_id=identity.snapshot_id,
+        observation_id="obs-legacy-1",
+        kind="class",
+        name="Service",
+        qualified_name="demo.Service",
+        repo_id="repo-a",
+        source_span=span_a,
+    )
+    sources = [
+        {
+            "repoId": "repo-a",
+            "origin": "legacy",
+            "stage": "step-05",
+            "commitSha": commit,
+            "path": "src/Service.java",
+            "language": "java",
+        }
+    ]
+
+    # Legacy/minimal handoff folder without graph-context.json, graphs/, or relationship-issues
+    legacy_dir = tmp_path / "legacy-run"
+    legacy_dir.mkdir()
+    (legacy_dir / "snapshot-identity.json").write_text(
+        identity.model_dump_json(by_alias=True), encoding="utf-8"
+    )
+    (legacy_dir / "sources.jsonl").write_text(json.dumps(sources[0]) + "\n", encoding="utf-8")
+
+    inputs = load_handoff_context_inputs(legacy_dir, expected_snapshot_id=identity.snapshot_id)
+    assert inputs.failed_sources is None
+    assert inputs.relationship_issue_count is None
+    assert inputs.handoff_issue_count is None
+    assert inputs.skipped_file_count is None
+    assert inputs.skipped_by_reason is None
+    assert inputs.loaded_by_language is None
+    assert inputs.has_run_metadata is None
+
+    # Standalone context construction applies 0 / {} / False defaults
+    handoff = RelationshipHandoffResult(
+        entity_count=1,
+        relationship_count=0,
+        snapshot_id=identity.snapshot_id,
+        all_entities={sym.record_id: sym},
+        all_relationships={},
+    )
+    standalone_ctx = build_context_from_handoff_dir(legacy_dir, handoff)
+    assert standalone_ctx.coverage.failed_sources == {}
+    assert standalone_ctx.coverage.relationship_issue_count == 0
+    assert standalone_ctx.coverage.handoff_issue_count == 0
+    assert standalone_ctx.coverage.skipped_by_reason == {}
+    assert "extraction_run_metadata" in standalone_ctx.missing_context
+
+    # Association against persisted Neo4j state preserves existing run diagnostics & partial status
+    existing_ctx = {
+        "snapshot": {
+            "snapshot_id": identity.snapshot_id,
+            "coverage_status": "partial",
+            "missing_context": ["project"],
+            "snapshot_identity_json": identity.model_dump_json(by_alias=True),
+        },
+        "project": None,
+        "stages": [],
+        "extraction_runs": [
+            {
+                "run_id": "run-orig",
+                "status": "partial",
+                "failed_sources_json": '{"repo-a": ["src/Broken.java"]}',
+                "relationship_issue_count": 3,
+                "handoff_issue_count": 1,
+                "skipped_file_count": 2,
+                "skipped_by_reason_json": '{"too_large": 2}',
+                "loaded_by_language_json": '{"java": 1}',
+                "missing_context": ["project"],
+            }
+        ],
+        "components": [],
+        "evidences": [],
+        "counts": {"scoped": 1, "members": 1, "declared": 1, "evidence_links": 0},
+    }
+
+    tx = MagicMock()
+    tx.run.return_value = SimpleNamespace(consume=lambda: None)
+    session = MagicMock()
+    session.__enter__.return_value = session
+    session.__exit__.return_value = False
+    session.execute_write.side_effect = lambda fn, *args, **kwargs: fn(tx, *args, **kwargs)
+    driver = MagicMock(spec_set=Driver)
+    driver.__enter__.return_value = driver
+    driver.__exit__.return_value = False
+    driver.session.return_value = session
+
+    writer = Neo4jPersistenceWriter(driver)
+    monkeypatch.setattr(writer, "load_entities", Mock(return_value={sym.record_id: sym}))
+    monkeypatch.setattr(writer, "load_relationships", Mock(return_value={}))
+    monkeypatch.setattr(writer, "load_snapshot_context", Mock(return_value=existing_ctx))
+    monkeypatch.setattr(api.GraphDatabase, "driver", Mock(return_value=driver))
+    monkeypatch.setattr(api, "Neo4jPersistenceWriter", Mock(return_value=writer))
+
+    associated = api.associate_snapshot_context(
+        identity.snapshot_id,
+        handoff_dir=legacy_dir,
+        project_id="proj-preserved",
+    )
+    assert associated.project is not None
+    assert associated.project.project_id == "proj-preserved"
+    assert "extraction_run_metadata" not in associated.missing_context
+    assert associated.coverage.failed_sources == {"repo-a": ["src/Broken.java"]}
+    assert associated.coverage.relationship_issue_count == 3
+    assert associated.coverage.handoff_issue_count == 1
+    assert associated.coverage.skipped_file_count == 2
+    assert associated.coverage.skipped_by_reason == {"too_large": 2}
+    assert associated.coverage.status == "partial"
+
+
+def test_load_handoff_context_inputs_rejects_unrelated_dir_and_mismatched_code_graphs(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from migration_assistant.application.graph_context import load_handoff_context_inputs
+    from shared_contracts.records import CodeGraphFact
+
+    driver_factory = Mock()
+    monkeypatch.setattr(api.GraphDatabase, "driver", driver_factory)
+
+    # 1. Existing empty directory raises ValueError
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    with pytest.raises(ValueError, match="does not contain any known handoff files"):
+        load_handoff_context_inputs(empty_dir, expected_snapshot_id="snap-a")
+
+    # 2. Existing unrelated directory raises ValueError and CLI exits 1 without connecting
+    unrelated_dir = tmp_path / "unrelated"
+    unrelated_dir.mkdir()
+    (unrelated_dir / "README.md").write_text("unrelated", encoding="utf-8")
+    code = cli.run_context_association(
+        ["--snapshot-id", "snap-a", "--handoff-dir", str(unrelated_dir)]
+    )
+    assert code == 1
+    driver_factory.assert_not_called()
+    assert "does not contain any known handoff files" in capsys.readouterr().err
+
+    # 3. code-graphs.jsonl with mismatched snapshot_id raises ValueError even if identity matches
+    commit = "a" * 40
+    identity = compute_snapshot_identity(
+        {"repo-a": commit}, [{"name": "graphify", "version": "0.9.100"}], {}
+    )
+    cg_mismatch_dir = tmp_path / "cg-mismatch"
+    cg_mismatch_dir.mkdir()
+    (cg_mismatch_dir / "snapshot-identity.json").write_text(
+        identity.model_dump_json(by_alias=True), encoding="utf-8"
+    )
+    foreign_cg = CodeGraphFact(
+        record_type="CodeGraph",
+        record_id=sha256(b"foreign-cg").hexdigest(),
+        snapshot_id="f" * 64,
+        repo_id="repo-a",
+        commit_sha=commit,
+    )
+    (cg_mismatch_dir / "code-graphs.jsonl").write_text(
+        foreign_cg.to_jsonl() + "\n", encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="code-graphs snapshot"):
+        load_handoff_context_inputs(cg_mismatch_dir, expected_snapshot_id=identity.snapshot_id)
+
+    code = cli.run_context_association(
+        [
+            "--snapshot-id",
+            identity.snapshot_id,
+            "--handoff-dir",
+            str(cg_mismatch_dir),
+        ]
+    )
+    assert code == 1
+    driver_factory.assert_not_called()
+    assert "code-graphs snapshot" in capsys.readouterr().err

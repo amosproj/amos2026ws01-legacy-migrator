@@ -79,6 +79,7 @@ def test_persist_handoff_reads_before_connecting_and_returns_facts(
         return populated_handoff
 
     monkeypatch.setattr(api, "read_relationship_handoff", read)
+    (tmp_path / "entities.jsonl").write_text("", encoding="utf-8")
 
     assert api.persist_handoff(tmp_path) is populated_handoff
     writer.persist_handoff.assert_called_once()
@@ -166,6 +167,7 @@ def test_operation_errors_propagate_and_close_connection(
         if operation == "ingest":
             api.ingest_step(reference.config(), tmp_path)
         elif operation == "persist":
+            (tmp_path / "entities.jsonl").write_text("", encoding="utf-8")
             api.persist_handoff(tmp_path)
         else:
             api.load_snapshot("snapshot")

@@ -899,3 +899,152 @@ def test_project_reassignment_cleans_old_project_and_unassigned_stages(database)
             projects=[proj_a, proj_b],
             database_="neo4j",
         )
+
+
+def test_merge_node_and_merge_nodes_preserve_existing_and_key_props_by_default(database):
+    from migration_assistant.adapters.outbound.neo4j_models import COMPONENT_STATE, SNAPSHOT
+    from migration_assistant.adapters.outbound.neo4j_store import Neo4jGraphStore
+
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    store = Neo4jGraphStore(driver)
+    commit_sha = "a" * 40
+    original = handoff(snapshot, relationships=relationship_facts(snapshot))
+    ctx = build_graph_context(
+        snapshot_id=snapshot,
+        entities=original.all_entities,
+        relationships=original.all_relationships,
+        run_id=f"run-{snapshot}",
+        sources=[
+            {
+                "repoId": "source-repo",
+                "origin": "legacy",
+                "path": "src/Service.java",
+                "commitSha": commit_sha,
+            }
+        ],
+        has_run_metadata=True,
+    )
+    writer.persist_handoff(original, context=ctx)
+
+    # Downstream writer merges partial additive props without repeating key fields in props.
+    def _enrich_anchors(tx):
+        Neo4jGraphStore.merge_node(
+            tx,
+            SNAPSHOT,
+            key_values={"snapshot_id": snapshot},
+            props={"deployment_checked": True},
+        )
+        Neo4jGraphStore.merge_nodes(
+            tx,
+            COMPONENT_STATE,
+            [{"repo_id": "source-repo", "props": {"exposed_port": 8080}}],
+            fixed_keys={"snapshot_id": snapshot},
+        )
+
+    store.execute_write(_enrich_anchors)
+
+    loaded_ctx = writer.load_snapshot_context(snapshot)
+    assert loaded_ctx["snapshot"] is not None
+    assert loaded_ctx["snapshot"]["snapshot_id"] == snapshot
+    assert loaded_ctx["snapshot"]["deployment_checked"] is True
+    assert loaded_ctx["snapshot"]["analysis_id"] == snapshot
+
+    comp_map = {c["component"]["repo_id"]: c for c in loaded_ctx["components"]}
+    cs_props = comp_map["source-repo"]["component_state"]
+    assert cs_props["snapshot_id"] == snapshot
+    assert cs_props["repo_id"] == "source-repo"
+    assert cs_props["origin"] == "legacy"
+    assert cs_props["exposed_port"] == 8080
+
+
+def test_associate_with_minimal_handoff_dir_preserves_neo4j_run_diagnostics(database, tmp_path):
+    from migration_assistant.application.graph_context import load_handoff_context_inputs
+
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    commit_sha = "a" * 40
+    span = SourceSpan(
+        repo_id="source-repo",
+        path="src/Service.java",
+        commit_sha=commit_sha,
+        start_line=1,
+        end_line=6,
+    )
+    sym = SymbolObservationFact(
+        record_id=sha256(f"{snapshot}:only-sym".encode()).hexdigest(),
+        snapshot_id=snapshot,
+        observation_id="only-sym",
+        kind="class",
+        name="Service",
+        qualified_name="demo.Service",
+        repo_id="source-repo",
+        source_span=span,
+    )
+    original = handoff(snapshot, entities=[sym], relationships=[])
+    sources = [
+        {
+            "repoId": "source-repo",
+            "origin": "legacy",
+            "stage": "step-05",
+            "commitSha": commit_sha,
+            "path": "src/Service.java",
+            "language": "java",
+        }
+    ]
+    initial_ctx = build_graph_context(
+        snapshot_id=snapshot,
+        entities=original.all_entities,
+        relationships=original.all_relationships,
+        run_id=f"run-orig-{snapshot}",
+        sources=sources,
+        failed_sources={"source-repo": ["src/Broken.java"]},
+        relationship_issue_count=2,
+        handoff_issue_count=1,
+        skipped_file_count=3,
+        skipped_by_reason={"too_large": 3},
+        loaded_by_language={"java": 1},
+        has_run_metadata=True,
+    )
+    assert initial_ctx.coverage.status == "partial"
+    writer.persist_handoff(original, context=initial_ctx)
+
+    minimal_dir = tmp_path / f"run-orig-{snapshot}"
+    minimal_dir.mkdir()
+    (minimal_dir / "sources.jsonl").write_text(json.dumps(sources[0]) + "\n", encoding="utf-8")
+
+    inputs = load_handoff_context_inputs(minimal_dir, expected_snapshot_id=snapshot)
+    proj_id = f"project-{snapshot}"
+    try:
+        associated = writer.associate_persisted_snapshot(
+            snapshot,
+            project_id=proj_id,
+            stage_id="step-05",
+            sources=inputs.sources,
+            run_id=inputs.run_id,
+            failed_sources=inputs.failed_sources,
+            relationship_issue_count=inputs.relationship_issue_count,
+            handoff_issue_count=inputs.handoff_issue_count,
+            skipped_file_count=inputs.skipped_file_count,
+            skipped_by_reason=inputs.skipped_by_reason,
+            loaded_by_language=inputs.loaded_by_language,
+            has_run_metadata=inputs.has_run_metadata,
+        )
+        assert associated.coverage.status == "partial"
+        assert "extraction_run_metadata" not in associated.missing_context
+        assert associated.coverage.failed_sources == {"source-repo": ["src/Broken.java"]}
+        assert associated.coverage.relationship_issue_count == 2
+        assert associated.coverage.handoff_issue_count == 1
+        assert associated.coverage.skipped_file_count == 3
+        assert associated.coverage.skipped_by_reason == {"too_large": 3}
+
+        loaded_ctx = writer.load_snapshot_context(snapshot)
+        assert loaded_ctx["snapshot"]["coverage_status"] == "partial"
+        assert "extraction_run_metadata" not in loaded_ctx["snapshot"]["missing_context"]
+    finally:
+        driver.execute_query(
+            "MATCH (p:Project {project_id: $proj_id}) "
+            "OPTIONAL MATCH (p)-[:HAS_STAGE]->(st:Stage) DETACH DELETE st, p",
+            proj_id=proj_id,
+            database_="neo4j",
+        )

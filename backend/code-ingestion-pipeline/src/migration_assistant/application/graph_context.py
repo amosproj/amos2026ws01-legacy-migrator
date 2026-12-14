@@ -808,6 +808,15 @@ def _first_jsonl_snapshot_id(path: Path) -> str | None:
     return None
 
 
+_KNOWN_HANDOFF_FILES: tuple[str, ...] = (
+    "graph-context.json",
+    "snapshot-identity.json",
+    "sources.jsonl",
+    "entities.jsonl",
+    "code-graphs.jsonl",
+)
+
+
 @dataclass(frozen=True)
 class HandoffContextInputs:
     """Validated context inputs loaded from a run/handoff directory."""
@@ -823,9 +832,9 @@ class HandoffContextInputs:
     ordinal: int | None
     umbrella_ref: str | None
     umbrella_commit_sha: str | None
-    failed_sources: dict[str, list[str]]
-    relationship_issue_count: int
-    handoff_issue_count: int
+    failed_sources: dict[str, list[str]] | None
+    relationship_issue_count: int | None
+    handoff_issue_count: int | None
     run_id: str
     origin_overrides: Mapping[str, str]
     migration_role_overrides: Mapping[str, str]
@@ -835,9 +844,9 @@ class HandoffContextInputs:
     public_url_overrides: dict[str, str]
     commit_overrides: dict[str, str]
     skipped_file_count: int | None
-    skipped_by_reason: dict[str, int]
-    loaded_by_language: dict[str, int]
-    has_run_metadata: bool
+    skipped_by_reason: dict[str, int] | None
+    loaded_by_language: dict[str, int] | None
+    has_run_metadata: bool | None
 
 
 def load_handoff_context_inputs(
@@ -859,6 +868,12 @@ def load_handoff_context_inputs(
     """Load and validate saved run/handoff artifacts for context construction."""
     if not directory.is_dir():
         raise ValueError(f"Handoff directory does not exist: {directory}")
+
+    graphs_dir = directory / "graphs"
+    if not graphs_dir.is_dir() and not any(
+        (directory / filename).is_file() for filename in _KNOWN_HANDOFF_FILES
+    ):
+        raise ValueError(f"Handoff directory {directory} does not contain any known handoff files")
 
     saved_context_path = directory / "graph-context.json"
     saved_context: GraphContext | None = None
@@ -901,28 +916,41 @@ def load_handoff_context_inputs(
         list(sources) if sources else _read_jsonl_dicts(directory / "sources.jsonl")
     )
     code_graphs_path = directory / "code-graphs.jsonl"
-    code_graphs: list[CodeGraphRecord | CodeGraphContext] = (
-        [CodeGraphRecord.model_validate(row) for row in _read_jsonl_dicts(code_graphs_path)]
-        if code_graphs_path.is_file()
-        else (list(saved_context.code_graphs) if saved_context else [])
-    )
+    code_graphs: list[CodeGraphRecord | CodeGraphContext] = []
+    if code_graphs_path.is_file():
+        loaded_code_graphs = [
+            CodeGraphRecord.model_validate(row) for row in _read_jsonl_dicts(code_graphs_path)
+        ]
+        if expected_snapshot_id is not None:
+            for record in loaded_code_graphs:
+                if record.snapshot_id != expected_snapshot_id:
+                    raise ValueError(
+                        f"Handoff directory {directory} code-graphs snapshot {record.snapshot_id} "
+                        f"does not match expected snapshot {expected_snapshot_id}"
+                    )
+        code_graphs = list(loaded_code_graphs)
+    elif saved_context is not None:
+        code_graphs = list(saved_context.code_graphs)
 
     issues_path = directory / "relationship-issues.jsonl"
-    relationship_issue_count = (
+    relationship_issue_count: int | None = (
         len(_read_jsonl_dicts(issues_path))
         if issues_path.is_file()
-        else (saved_context.coverage.relationship_issue_count if saved_context else 0)
+        else (saved_context.coverage.relationship_issue_count if saved_context else None)
     )
 
-    failed_sources: dict[str, list[str]] = {}
-    graphs_dir = directory / "graphs"
-    if graphs_dir.is_dir():
-        for coverage_file in sorted(graphs_dir.glob("*/extraction-coverage.json")):
+    coverage_files = (
+        sorted(graphs_dir.glob("*/extraction-coverage.json")) if graphs_dir.is_dir() else []
+    )
+    failed_sources: dict[str, list[str]] | None = None
+    if coverage_files:
+        failed_sources = {}
+        for coverage_file in coverage_files:
             repo_id = coverage_file.parent.name
             data = json.loads(coverage_file.read_text(encoding="utf-8"))
             if failed := data.get("failedSources"):
                 failed_sources[repo_id] = list(failed)
-    elif saved_context is not None and saved_context.coverage.failed_sources:
+    elif saved_context is not None:
         failed_sources = dict(saved_context.coverage.failed_sources)
 
     clean_project_id = project_id.strip() if project_id and project_id.strip() else None
@@ -990,15 +1018,21 @@ def load_handoff_context_inputs(
     )
 
     resolved_run_id = run_id or (saved_context.run_id if saved_context else directory.name)
-    has_run_metadata = (
+    has_run_metadata: bool | None = (
         "extraction_run_metadata" not in saved_context.missing_context
         if saved_context is not None
-        else False
+        else None
     )
     skipped_file_count = saved_context.coverage.skipped_file_count if saved_context else None
-    skipped_by_reason = dict(saved_context.coverage.skipped_by_reason) if saved_context else {}
-    loaded_by_language = dict(saved_context.coverage.loaded_by_language) if saved_context else {}
-    handoff_issue_count = saved_context.coverage.handoff_issue_count if saved_context else 0
+    skipped_by_reason: dict[str, int] | None = (
+        dict(saved_context.coverage.skipped_by_reason) if saved_context is not None else None
+    )
+    loaded_by_language: dict[str, int] | None = (
+        dict(saved_context.coverage.loaded_by_language) if saved_context is not None else None
+    )
+    handoff_issue_count: int | None = (
+        saved_context.coverage.handoff_issue_count if saved_context is not None else None
+    )
 
     return HandoffContextInputs(
         snapshot_identity=resolved_identity,
@@ -1072,9 +1106,15 @@ def build_context_from_handoff_dir(
         ordinal=inputs.ordinal,
         umbrella_ref=inputs.umbrella_ref,
         umbrella_commit_sha=inputs.umbrella_commit_sha,
-        failed_sources=inputs.failed_sources,
-        relationship_issue_count=inputs.relationship_issue_count,
-        handoff_issue_count=len(handoff.issues),
+        failed_sources=inputs.failed_sources if inputs.failed_sources is not None else {},
+        relationship_issue_count=(
+            inputs.relationship_issue_count if inputs.relationship_issue_count is not None else 0
+        ),
+        handoff_issue_count=(
+            len(handoff.issues)
+            if handoff.issues
+            else (inputs.handoff_issue_count if inputs.handoff_issue_count is not None else 0)
+        ),
         origin_overrides=inputs.origin_overrides,
         migration_role_overrides=inputs.migration_role_overrides,
         origin_fallbacks=inputs.origin_fallbacks,
@@ -1083,7 +1123,11 @@ def build_context_from_handoff_dir(
         public_url_overrides=inputs.public_url_overrides,
         commit_overrides=inputs.commit_overrides,
         skipped_file_count=inputs.skipped_file_count,
-        skipped_by_reason=inputs.skipped_by_reason,
-        loaded_by_language=inputs.loaded_by_language,
-        has_run_metadata=inputs.has_run_metadata,
+        skipped_by_reason=inputs.skipped_by_reason if inputs.skipped_by_reason is not None else {},
+        loaded_by_language=(
+            inputs.loaded_by_language if inputs.loaded_by_language is not None else {}
+        ),
+        has_run_metadata=(
+            inputs.has_run_metadata if inputs.has_run_metadata is not None else False
+        ),
     )
