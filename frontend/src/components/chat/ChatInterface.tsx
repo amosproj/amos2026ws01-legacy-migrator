@@ -59,6 +59,7 @@ export const ChatInterface: React.FC = () => {
     [comparison.id]: createInitialThread(comparison),
   }));
   const [selection, setSelection] = useState<RelationshipSelection | null>(null);
+  const [history, setHistory] = useState<RelationshipSelection[]>([]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortControllersRef = useRef<Record<string, AbortController | null>>({});
@@ -244,6 +245,7 @@ export const ChatInterface: React.FC = () => {
   const closeRelationships = () => {
     relationshipRequest.current?.abort();
     setSelection(null);
+    setHistory([]);
   };
 
   const selectSymbol = async (symbol: SymbolSummary, snapshotId: string, stage?: string) => {
@@ -270,10 +272,33 @@ export const ChatInterface: React.FC = () => {
     }
   };
 
+  const navigateToSymbol = (symbol: SymbolSummary, snapshotId: string, stage?: string) => {
+    if (selection && (
+      selection.symbol.observationId !== symbol.observationId ||
+      selection.snapshotId !== snapshotId ||
+      selection.stage !== stage
+    )) {
+      setHistory((previous) => [...previous, selection]);
+    }
+    selectSymbol(symbol, snapshotId, stage);
+  };
+
+  const goBack = () => {
+    const previous = history.at(-1);
+    if (!previous) return;
+    setHistory(history.slice(0, -1));
+    relationshipRequest.current?.abort();
+    if (previous.lookup.status === 'loading') {
+      selectSymbol(previous.symbol, previous.snapshotId, previous.stage);
+    } else {
+      setSelection(previous);
+    }
+  };
+
   const exploreEvidence = ({ symbol, position }: SourceEvidence) => {
     if (!symbol) return;
     const { stage, ...sourceSpan } = position;
-    selectSymbol({ sourceSpan, ...symbol }, symbol.snapshotId, stage);
+    navigateToSymbol({ sourceSpan, ...symbol }, symbol.snapshotId, stage);
   };
 
   const hasUserMessage = currentThread.messages.some((message) => message.role === 'user');
@@ -339,8 +364,9 @@ export const ChatInterface: React.FC = () => {
             symbol={selection.symbol}
             stage={selection.stage}
             lookup={selection.lookup}
-            onSelect={(symbol) => selectSymbol(symbol, selection.snapshotId, selection.stage)}
+            onSelect={(symbol) => navigateToSymbol(symbol, selection.snapshotId, selection.stage)}
             onRetry={() => selectSymbol(selection.symbol, selection.snapshotId, selection.stage)}
+            onBack={history.length > 0 ? goBack : undefined}
             onClose={closeRelationships}
           />
         )}

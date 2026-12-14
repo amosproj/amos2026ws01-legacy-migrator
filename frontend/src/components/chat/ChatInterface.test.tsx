@@ -234,6 +234,8 @@ describe('ChatInterface', () => {
 
     await act(async () => first.click());
     const sidebar = relationshipSidebar(container);
+    const back = buttonWithText(sidebar, 'Back');
+    expect(back.disabled).toBe(true);
     expect(sidebar.getAttribute('aria-label')).toBe('View Graph Node');
     expect(Array.from(sidebar.querySelectorAll('h3'), (heading) => heading.textContent))
       .toEqual(['Selected Node', 'Relationships']);
@@ -269,6 +271,17 @@ describe('ChatInterface', () => {
     expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
     expect(buttonWithText(sidebar, repository.name).textContent).toContain('Referenced by');
     expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(external));
+
+    const requestCount = fetchSpy.mock.calls.length;
+    expect(back.disabled).toBe(false);
+    await act(async () => back.click());
+    expect(sidebar.textContent).toContain(method.name);
+    expect(buttonWithText(sidebar, external.name).textContent).toContain('Called by');
+    await act(async () => back.click());
+    expect(sidebar.textContent).toContain(resource.name);
+    expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
+    expect(back.disabled).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(requestCount);
     act(() => root.unmount());
   });
 

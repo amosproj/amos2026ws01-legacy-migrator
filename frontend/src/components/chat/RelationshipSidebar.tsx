@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, X } from 'lucide-react';
 import type { SymbolNeighbor, SymbolSummary } from '../../types/chat';
 
 export type RelationshipLookup =
@@ -12,6 +12,7 @@ interface RelationshipSidebarProps {
   lookup: RelationshipLookup;
   onSelect: (symbol: SymbolSummary) => void;
   onRetry: () => void;
+  onBack?: () => void;
   onClose: () => void;
 }
 
@@ -26,16 +27,27 @@ const sourceStatusLabels = {
   unresolved: 'Unresolved symbol',
 };
 
-export function RelationshipSidebar({ symbol, stage, lookup, onSelect, onRetry, onClose }: RelationshipSidebarProps) {
+export function RelationshipSidebar({ symbol, stage, lookup, onSelect, onRetry, onBack, onClose }: RelationshipSidebarProps) {
   const repoId = symbol.sourceSpan?.repoId ?? symbol.repoId;
 
   return (
     <aside aria-label="View Graph Node" className="shrink-0 max-h-[50%] overflow-y-auto border-t border-[#ebebeb] bg-white p-4 text-xs sm:max-h-none sm:w-80 sm:border-t-0 sm:border-l lg:w-88">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="font-semibold">View Graph Node</h2>
-        <button type="button" onClick={onClose} aria-label="Close relationships" className="rounded p-1 hover:bg-[#f5f5f5]">
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onBack}
+            disabled={!onBack}
+            className="flex items-center gap-1 rounded px-2 py-1 enabled:hover:bg-[#f5f5f5] disabled:opacity-40"
+          >
+            <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+            Back
+          </button>
+          <button type="button" onClick={onClose} aria-label="Close relationships" className="rounded p-1 hover:bg-[#f5f5f5]">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
       <h3 className="mb-1 font-medium text-[#737373]">Selected Node</h3>
       <p className="break-all text-sm font-semibold">{symbol.name}</p>
