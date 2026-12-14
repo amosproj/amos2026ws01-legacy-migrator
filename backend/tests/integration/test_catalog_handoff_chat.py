@@ -170,6 +170,65 @@ def test_chat_returns_catalog_route_citations_and_passes_excerpts_to_provider(
 
 
 @NEO4J_REQUIRED
+def test_chat_citation_opens_persisted_catalog_neighbors(
+    persisted_catalog_handoff: RelationshipHandoffResult, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GRAPH_RUN_DIR", str(FIXTURE_DIR))
+    monkeypatch.setattr(main, "create_llm_provider", MockLlmProvider)
+    symbols = {
+        entity.name: entity
+        for entity in persisted_catalog_handoff.all_entities.values()
+        if isinstance(entity, SymbolObservationFact)
+        and entity.source_span.path.endswith("/ProductResource.java")
+        and entity.kind in {"class", "method"}
+    }
+    selected = symbols[".update()"]
+
+    with TestClient(main.app) as client:
+        chat = client.post(
+            "/api/chat", json={"query": "How does ProductResource.update() work?", "step_id": STEP}
+        )
+        assert chat.status_code == 200
+        events = [json.loads(line) for line in chat.text.splitlines()]
+        (event,) = [event for event in events if event["type"] == "evidence"]
+        (citation,) = [
+            item
+            for item in json.loads(event["text"])
+            if item["position"]["path"] == selected.source_span.path
+            and item["position"]["startLine"] == selected.source_span.start_line
+        ]
+        assert citation["position"]["stage"] == STEP
+        summary = citation["symbol"]
+        snapshot_id, observation_id = summary["snapshotId"], summary["observationId"]
+        assert (snapshot_id, observation_id) == (selected.snapshot_id, selected.observation_id)
+        response = client.get(
+            f"/api/graph/snapshots/{snapshot_id}/observations/{observation_id}/neighbors"
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["symbol"]["snapshotId"] == selected.snapshot_id
+    assert body["symbol"]["observationId"] == selected.observation_id
+    assert body["symbol"]["name"] == selected.name
+    assert body["symbol"]["kind"] == selected.kind
+    rows = {row["symbol"]["observationId"]: row for row in body["neighbors"]}
+    assert len(rows) == len(body["neighbors"])
+    for name, kind, direction in (
+        ("ProductResource", "DECLARES_MEMBER", "incoming"),
+        (".sendMessageToKafka()", "CALLS", "outgoing"),
+    ):
+        expected = symbols[name]
+        row = rows[expected.observation_id]
+        assert row["symbol"]["snapshotId"] == expected.snapshot_id
+        assert row["symbol"]["name"] == expected.name
+        assert row["symbol"]["kind"] == expected.kind
+        assert row["symbol"]["sourceStatus"] == "source_backed"
+        assert (kind, direction) in {
+            (edge["type"], edge["direction"]) for edge in row["relationships"]
+        }
+
+
+@NEO4J_REQUIRED
 def test_chat_streams_commit_sha_mismatch_before_calling_model(
     persisted_catalog_handoff: RelationshipHandoffResult,
     tmp_path: Path,

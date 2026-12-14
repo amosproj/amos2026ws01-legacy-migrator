@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 from typing import Never
@@ -28,7 +29,7 @@ from migration_assistant import api as migration_api
 from migration_assistant.adapters.outbound.relationship_handoff import read_relationship_handoff
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from migration_assistant.domain.reference_source import load_config
-from shared_contracts.records import SnapshotIdentity, SymbolQueryResult
+from shared_contracts.records import SnapshotIdentity, SymbolObservationFact, SymbolQueryResult
 
 FIXTURES = Path(__file__).parent / "fixtures"
 HANDOFF_DIR = FIXTURES / "catalog-step-06-handoff"
@@ -260,7 +261,12 @@ def test_chat_streams_catalog_routes_and_errors_without_neo4j(
     handoff: RelationshipHandoffResult, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GRAPH_RUN_DIR", str(HANDOFF_DIR))
-    monkeypatch.setattr(migration_api, "load_snapshot", lambda _snapshot_id: handoff)
+
+    def load_snapshot(snapshot_id: str) -> RelationshipHandoffResult:
+        assert snapshot_id == handoff.snapshot_id
+        return handoff
+
+    monkeypatch.setattr(migration_api, "load_snapshot", load_snapshot)
     provider = MockLlmProvider()
     complete = AsyncMock(
         return_value="The Catalog route declarations are in both resource classes."
@@ -286,10 +292,19 @@ def test_chat_streams_catalog_routes_and_errors_without_neo4j(
     assert [event["type"] for event in events] == ["sources", "evidence", "content"]
     evidence = json.loads(events[1]["text"])
     assert len(evidence) == 2
+    expected_symbols = {
+        entity.name: entity
+        for entity in handoff.all_entities.values()
+        if isinstance(entity, SymbolObservationFact)
+        and entity.kind == "class"
+        and entity.name in ROUTE_LINES
+    }
+    assert {Path(item["position"]["path"]).stem for item in evidence} == expected_symbols.keys()
     for item in evidence:
         name = Path(item["position"]["path"]).stem
         line = ROUTE_LINES[name]
         end = ROUTE_CLASS_ENDS[name]
+        assert item["position"]["stage"] == STEP
         assert item["position"]["startLine"] == line
         assert item["position"]["endLine"] == end
         assert item["githubUrl"].endswith(
@@ -336,6 +351,72 @@ def test_chat_streams_catalog_routes_and_errors_without_neo4j(
     stale_events = [json.loads(line) for line in stale.text.splitlines()]
     assert [event["type"] for event in stale_events] == ["sources", "error"]
     assert stale_events[-1]["code"] == "commit_sha_mismatch"
+
+    for item in evidence:
+        expected = expected_symbols[Path(item["position"]["path"]).stem]
+        span = expected.source_span.model_dump(by_alias=True, exclude_none=True)
+        assert item["position"] == {**span, "stage": STEP}
+        assert "symbol" in item
+        summary = item["symbol"]
+        assert summary["snapshotId"] == expected.snapshot_id
+        assert summary["observationId"] == expected.observation_id
+        assert summary["name"] == expected.name
+        assert summary["kind"] == expected.kind
+        assert summary["sourceStatus"] == "source_backed"
+        if "repoId" in summary:
+            assert summary["repoId"] == expected.repo_id
+        if "sourceSpan" in summary:
+            assert summary["sourceSpan"] == span
+        if "githubUrl" in summary:
+            assert summary["githubUrl"] == item["githubUrl"]
+        assert "neighbors" not in item
+        assert "neighbors" not in summary
+
+
+def test_chat_keeps_both_observations_with_the_same_source_span(
+    handoff: RelationshipHandoffResult, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = next(
+        entity
+        for entity in handoff.all_entities.values()
+        if isinstance(entity, SymbolObservationFact) and entity.name == ".update()"
+    )
+    second = original.model_copy(
+        update={
+            "record_id": "a" * 64,
+            "observation_id": "b" * 64,
+            "qualified_name": f"{original.qualified_name}::overload",
+        }
+    )
+    observations = (original, second)
+    snapshot = replace(
+        handoff,
+        all_entities={entity.record_id: entity for entity in observations},
+        entity_count=len(observations),
+        all_relationships={},
+        relationship_count=0,
+    )
+    monkeypatch.setenv("GRAPH_RUN_DIR", str(HANDOFF_DIR))
+    monkeypatch.setattr(migration_api, "load_snapshot", lambda _: snapshot)
+    monkeypatch.setattr(main, "create_llm_provider", MockLlmProvider)
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/chat", json={"query": "How does update work?", "step_id": STEP}
+        )
+
+    assert response.status_code == 200
+    events = [json.loads(line) for line in response.text.splitlines()]
+    (event,) = [event for event in events if event["type"] == "evidence"]
+    evidence = json.loads(event["text"])
+    assert len(evidence) == len(observations)
+    assert evidence[0]["position"] == evidence[1]["position"]
+    assert evidence[0]["githubUrl"] == evidence[1]["githubUrl"]
+    assert evidence[0]["fragment"] == evidence[1]["fragment"]
+    assert all("symbol" in item for item in evidence)
+    assert {
+        (item["symbol"]["snapshotId"], item["symbol"]["observationId"]) for item in evidence
+    } == {(entity.snapshot_id, entity.observation_id) for entity in observations}
 
 
 @pytest.mark.skipif(
