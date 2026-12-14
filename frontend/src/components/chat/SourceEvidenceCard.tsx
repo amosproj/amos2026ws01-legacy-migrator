@@ -6,6 +6,7 @@ import type { EvidenceOriginMatch } from '../../types/comparison';
 export interface SourceEvidenceCardProps {
   evidence: SourceEvidence;
   originMatch?: EvidenceOriginMatch;
+  onExplore: () => void;
 }
 
 interface OriginBadgeStyle {
@@ -39,6 +40,7 @@ function getOriginBadgeStyle(originMatch: EvidenceOriginMatch): OriginBadgeStyle
 export const SourceEvidenceCard: React.FC<SourceEvidenceCardProps> = ({
   evidence,
   originMatch,
+  onExplore,
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
   const [copied, setCopied] = useState<boolean>(false);
@@ -71,7 +73,7 @@ export const SourceEvidenceCard: React.FC<SourceEvidenceCardProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {originBadge && (
             <span
               data-testid="evidence-origin-badge"
@@ -99,6 +101,17 @@ export const SourceEvidenceCard: React.FC<SourceEvidenceCardProps> = ({
             <span>GitHub</span>
             <ExternalLink className="w-3 h-3" />
           </a>
+          {evidence.symbol ? (
+            <button
+              type="button"
+              onClick={onExplore}
+              className="text-[11px] font-mono font-medium text-[#171717] hover:bg-[#171717] hover:text-white px-2 py-0.5 rounded-[4px] border border-[#d4d4d4] transition-colors"
+            >
+              Explore relationships
+            </button>
+          ) : (
+            <span className="text-[11px] font-mono text-[#737373]">Relationships unavailable</span>
+          )}
         </div>
       </div>
 

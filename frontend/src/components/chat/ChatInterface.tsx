@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Send, Trash2, AlertCircle, Square } from 'lucide-react';
 import { useComparison } from '../../context/comparisonContext';
 import { usePreservedScroll } from '../../hooks/usePreservedScroll';
-import { submitMigrationQuery } from '../../services/api';
+import { getSymbolNeighbors, submitMigrationQuery } from '../../services/api';
 import { getComparisonById } from '../../services/comparisons';
+import { ApiError } from '../../services/http';
 import { INITIAL_SUGGESTIONS } from '../../services/mockData';
-import { ChatMessage as ChatMessageType } from '../../types/chat';
+import type { ChatMessage as ChatMessageType, SourceEvidence, SymbolSummary } from '../../types/chat';
 import type { MigrationComparison } from '../../types/comparison';
 import { ChatMessageList } from './ChatMessageList';
 import { ChatLoadingState } from './ChatLoadingState';
+import { RelationshipSidebar, type RelationshipLookup } from './RelationshipSidebar';
 import { SuggestedQueries } from './SuggestedQueries';
 
 interface ChatThreadState {
@@ -16,6 +18,13 @@ interface ChatThreadState {
   input: string;
   isLoading: boolean;
   error: string | null;
+}
+
+interface RelationshipSelection {
+  symbol: SymbolSummary;
+  snapshotId: string;
+  stage?: string;
+  lookup: RelationshipLookup;
 }
 
 function createInitialThread(comparison: MigrationComparison, isReset = false): ChatThreadState {
@@ -49,9 +58,11 @@ export const ChatInterface: React.FC = () => {
   const [threads, setThreads] = useState<Record<string, ChatThreadState>>(() => ({
     [comparison.id]: createInitialThread(comparison),
   }));
+  const [selection, setSelection] = useState<RelationshipSelection | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortControllersRef = useRef<Record<string, AbortController | null>>({});
+  const relationshipRequest = useRef<AbortController | null>(null);
   const messageSeqRef = useRef<number>(0);
   const activeComparisonIdRef = useRef<string>(comparison.id);
   const isActiveRef = useRef<boolean>(isActive);
@@ -65,6 +76,7 @@ export const ChatInterface: React.FC = () => {
     const controllers = abortControllersRef.current;
     return () => {
       Object.values(controllers).forEach((controller) => controller?.abort());
+      relationshipRequest.current?.abort();
     };
   }, []);
 
@@ -219,6 +231,7 @@ export const ChatInterface: React.FC = () => {
   };
 
   const clearChat = () => {
+    closeRelationships();
     const targetComparisonId = comparison.id;
     abortControllersRef.current[targetComparisonId]?.abort();
     abortControllersRef.current[targetComparisonId] = null;
@@ -226,6 +239,41 @@ export const ChatInterface: React.FC = () => {
       ...prev,
       [targetComparisonId]: createInitialThread(comparison, true),
     }));
+  };
+
+  const closeRelationships = () => {
+    relationshipRequest.current?.abort();
+    setSelection(null);
+  };
+
+  const selectSymbol = async (symbol: SymbolSummary, snapshotId: string, stage?: string) => {
+    relationshipRequest.current?.abort();
+    const request = new AbortController();
+    relationshipRequest.current = request;
+    setSelection({ symbol, snapshotId, stage, lookup: { status: 'loading' } });
+
+    try {
+      const result = await getSymbolNeighbors(snapshotId, symbol.observationId, request.signal);
+      if (request.signal.aborted) return;
+      setSelection({
+        symbol: { ...symbol, ...result.symbol },
+        snapshotId,
+        stage,
+        lookup: { status: 'ready', neighbors: result.neighbors },
+      });
+    } catch (error) {
+      if (request.signal.aborted) return;
+      const missing = error instanceof ApiError && error.code === 'symbol_not_found';
+      const message = (error instanceof ApiError && error.detail) ||
+        (missing ? 'Symbol not found.' : 'Could not load relationships.');
+      setSelection({ symbol, snapshotId, stage, lookup: { status: missing ? 'missing' : 'failed', message } });
+    }
+  };
+
+  const exploreEvidence = ({ symbol, position, githubUrl }: SourceEvidence) => {
+    if (!symbol) return;
+    const { stage, ...sourceSpan } = position;
+    selectSymbol({ sourceSpan, githubUrl, ...symbol }, symbol.snapshotId, stage);
   };
 
   const hasUserMessage = currentThread.messages.some((message) => message.role === 'user');
@@ -269,21 +317,32 @@ export const ChatInterface: React.FC = () => {
         </button>
       </div>
 
-      {/* Messages Scroll Container */}
-      <div
-        ref={messagesScrollRef}
-        data-testid="chat-messages-scroll"
-        className="flex-1 overflow-y-auto px-6 py-4 space-y-2 bg-[#fafafa]"
-      >
-        <ChatMessageList messages={currentThread.messages} onToggleThinking={toggleThinking} />
+      <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+        <div
+          ref={messagesScrollRef}
+          data-testid="chat-messages-scroll"
+          className="min-w-0 flex-1 overflow-y-auto px-6 py-4 space-y-2 bg-[#fafafa]"
+        >
+          <ChatMessageList messages={currentThread.messages} onToggleThinking={toggleThinking} onExplore={exploreEvidence} />
 
-        {currentThread.isLoading && <ChatLoadingState />}
+          {currentThread.isLoading && <ChatLoadingState />}
 
-        {currentThread.error && (
-          <div className="flex items-center gap-2.5 p-3 bg-[#fef2f2] border border-[#fecaca] rounded-[6px] text-xs font-mono text-[#991b1b] my-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-[#dc2626]" />
-            <span>{currentThread.error}</span>
-          </div>
+          {currentThread.error && (
+            <div className="flex items-center gap-2.5 p-3 bg-[#fef2f2] border border-[#fecaca] rounded-[6px] text-xs font-mono text-[#991b1b] my-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#dc2626]" />
+              <span>{currentThread.error}</span>
+            </div>
+          )}
+        </div>
+        {selection && (
+          <RelationshipSidebar
+            symbol={selection.symbol}
+            stage={selection.stage}
+            lookup={selection.lookup}
+            onSelect={(symbol) => selectSymbol(symbol, selection.snapshotId, selection.stage)}
+            onRetry={() => selectSymbol(selection.symbol, selection.snapshotId, selection.stage)}
+            onClose={closeRelationships}
+          />
         )}
       </div>
 

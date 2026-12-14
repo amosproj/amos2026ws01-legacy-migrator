@@ -2,15 +2,16 @@ import React, { useState } from 'react';
 import { Clock, FileCheck2, ChevronDown, ChevronUp, ChevronRight, BrainCircuit } from 'lucide-react';
 import { useComparison } from '../../context/comparisonContext';
 import { resolveEvidenceOrigin } from '../../services/comparisons';
-import { ChatMessage as ChatMessageType } from '../../types/chat';
+import type { ChatMessage as ChatMessageType, SourceEvidence } from '../../types/chat';
 import { SourceEvidenceCard } from './SourceEvidenceCard';
 
 interface ChatMessageProps {
   message: ChatMessageType;
   onToggleThinking: (id: string) => void;
+  onExplore: (evidence: SourceEvidence) => void;
 }
 
-export const ChatMessage: React.FC<ChatMessageProps> = ({ message, onToggleThinking }) => {
+export const ChatMessage: React.FC<ChatMessageProps> = ({ message, onToggleThinking, onExplore }) => {
   const { comparison } = useComparison();
   const isUser = message.role === 'user';
   const [showEvidence, setShowEvidence] = useState<boolean>(true);
@@ -167,11 +168,12 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, onToggleThink
 
             {showEvidence && (
               <div className="mt-2.5 space-y-2">
-                {message.evidence.map((ev) => (
+                {message.evidence.map((ev, index) => (
                   <SourceEvidenceCard
-                    key={ev.githubUrl}
+                    key={JSON.stringify([ev.symbol?.snapshotId, ev.symbol?.observationId ?? ev.githubUrl, index])}
                     evidence={ev}
                     originMatch={resolveEvidenceOrigin(ev, comparison)}
+                    onExplore={() => onExplore(ev)}
                   />
                 ))}
               </div>

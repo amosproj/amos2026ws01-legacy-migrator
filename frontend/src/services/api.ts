@@ -1,5 +1,5 @@
-import { QueryRequest, QueryResponse, SourceEvidence } from '../types/chat';
-import { apiUrl, fetchBackend, isRecord } from './http';
+import type { QueryRequest, QueryResponse, SourceEvidence, SourceSpan, SymbolNeighbor, SymbolSummary } from '../types/chat';
+import { apiUrl, fetchBackend, fetchJson, isRecord } from './http';
 import { INITIAL_SUGGESTIONS } from './mockData';
 
 export interface HealthStatus {
@@ -41,50 +41,84 @@ export async function checkBackendHealth(): Promise<HealthStatus> {
   };
 }
 
+function isSourceSpan(value: unknown): value is SourceSpan {
+  return isRecord(value) &&
+    typeof value.repoId === 'string' && !!value.repoId &&
+    typeof value.path === 'string' && !!value.path &&
+    typeof value.commitSha === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value.commitSha) &&
+    typeof value.startLine === 'number' && Number.isSafeInteger(value.startLine) && value.startLine >= 1 &&
+    typeof value.endLine === 'number' && Number.isSafeInteger(value.endLine) && value.endLine >= value.startLine;
+}
+
+export function pinnedGithubUrl(githubUrl: unknown, position?: SourceSpan): string | undefined {
+  if (typeof githubUrl !== 'string' || !position) return;
+  try {
+    const url = new URL(githubUrl);
+    const [, owner, ...file] = decodeURIComponent(url.pathname).split('/');
+    const expectedFile = `${position.repoId}/blob/${position.commitSha}/${position.path}`;
+    const start = `#L${position.startLine}`;
+    const range = `${start}-L${position.endLine}`;
+    if (
+      url.origin !== 'https://github.com' || url.username || url.password || !owner ||
+      file.join('/') !== expectedFile ||
+      (url.hash !== range && !(position.startLine === position.endLine && url.hash === start))
+    ) return;
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+function isSymbolSummary(value: unknown): value is SymbolSummary {
+  return isRecord(value) &&
+    typeof value.snapshotId === 'string' && !!value.snapshotId &&
+    typeof value.observationId === 'string' && !!value.observationId &&
+    typeof value.name === 'string' && typeof value.kind === 'string' &&
+    (value.sourceStatus === 'source_backed' || value.sourceStatus === 'external' || value.sourceStatus === 'unresolved') &&
+    (value.repoId === undefined || typeof value.repoId === 'string') &&
+    (value.sourceSpan === undefined || isSourceSpan(value.sourceSpan)) &&
+    (value.githubUrl === undefined || typeof value.githubUrl === 'string');
+}
+
 function readEvidence(text: string): SourceEvidence[] {
   const fragments: unknown = JSON.parse(text);
   if (!Array.isArray(fragments)) return [];
 
-  const byUrl = new Map<string, SourceEvidence>();
+  const evidence: SourceEvidence[] = [];
   for (const item of fragments) {
-    if (!isRecord(item) || !isRecord(item.position)) continue;
-    const { position, githubUrl, fragment } = item;
-    if (
-      typeof githubUrl !== 'string' || typeof fragment !== 'string' ||
-      typeof position.repoId !== 'string' || !position.repoId ||
-      typeof position.path !== 'string' || !position.path ||
-      typeof position.commitSha !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(position.commitSha) ||
-      typeof position.startLine !== 'number' || !Number.isSafeInteger(position.startLine) || position.startLine < 1 ||
-      typeof position.endLine !== 'number' || !Number.isSafeInteger(position.endLine) || position.endLine < position.startLine
-    ) continue;
+    if (!isRecord(item) || !isRecord(item.position) || typeof item.fragment !== 'string') continue;
+    const rawPosition = item.position;
+    if (!isSourceSpan(rawPosition)) continue;
+    const githubUrl = pinnedGithubUrl(item.githubUrl, rawPosition);
+    if (!githubUrl) continue;
 
-    try {
-      const url = new URL(githubUrl);
-      const [, owner, ...file] = decodeURIComponent(url.pathname).split('/');
-      const expectedFile = `${position.repoId}/blob/${position.commitSha}/${position.path}`;
-      const start = `#L${position.startLine}`;
-      const range = `${start}-L${position.endLine}`;
-      if (
-        url.origin !== 'https://github.com' || url.username || url.password || !owner ||
-        file.join('/') !== expectedFile ||
-        (url.hash !== range && !(position.startLine === position.endLine && url.hash === start))
-      ) continue;
-      byUrl.set(url.href, {
-        position: {
-          repoId: position.repoId,
-          path: position.path,
-          commitSha: position.commitSha,
-          startLine: position.startLine,
-          endLine: position.endLine,
-        },
-        githubUrl: url.href,
-        fragment,
-      });
-    } catch {
-      // A malformed source link is not evidence the reader can open.
-    }
+    const position: SourceEvidence['position'] = { ...rawPosition };
+    if (typeof position.stage !== 'string') delete position.stage;
+    const entry: SourceEvidence = { position, githubUrl, fragment: item.fragment };
+    if (isSymbolSummary(item.symbol)) entry.symbol = item.symbol;
+    evidence.push(entry);
   }
-  return [...byUrl.values()];
+  return evidence;
+}
+
+function isSymbolNeighbor(value: unknown): value is SymbolNeighbor {
+  return isRecord(value) && isSymbolSummary(value.symbol) && Array.isArray(value.relationships) &&
+    value.relationships.every((relationship: unknown) =>
+      isRecord(relationship) && typeof relationship.type === 'string' &&
+      (relationship.direction === 'incoming' || relationship.direction === 'outgoing') &&
+      typeof relationship.label === 'string',
+    );
+}
+
+export function getSymbolNeighbors(snapshotId: string, observationId: string, signal: AbortSignal) {
+  const path = `graph/snapshots/${encodeURIComponent(snapshotId)}/observations/${encodeURIComponent(observationId)}/neighbors`;
+  return fetchJson(path, (payload) => {
+    if (!isRecord(payload) || !isSymbolSummary(payload.symbol) ||
+      !Array.isArray(payload.neighbors) || !payload.neighbors.every(isSymbolNeighbor)) {
+      throw new Error('Backend returned invalid symbol relationships.');
+    }
+    return { symbol: payload.symbol, neighbors: payload.neighbors };
+  }, { signal });
 }
 
 function parseStreamEvent(line: string): { type: string; text: string } {
@@ -136,7 +170,7 @@ export async function submitMigrationQuery(
   let answer = '';
   let thinking = '';
   let buffer = '';
-  let evidence: SourceEvidence[] = [];
+  const evidence: SourceEvidence[] = [];
 
   const handleLine = (line: string) => {
     if (!line.trim()) return;
@@ -148,7 +182,7 @@ export async function submitMigrationQuery(
       thinking += event.text;
       callbacks.onThinking(event.text);
     } else if (event.type === 'evidence') {
-      evidence = readEvidence(event.text);
+      for (const entry of readEvidence(event.text)) evidence.push(entry);
     } else if (event.type === 'error') {
       throw new Error(event.text);
     }
