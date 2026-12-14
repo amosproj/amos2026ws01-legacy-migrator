@@ -55,6 +55,9 @@ services:
       LLM_BASE_URL: http://host.docker.internal:${TESTER_OLLAMA_PORT:-11434}/v1
       LLM_NAME: ${LLM_NAME:-qwen3.5:2b}
       LLM_EXTRA_BODY: '{"reasoning_effort":"none","think":false,"temperature":0}'
+      # Saved ingestion runs for POST /api/comparison, laid out as <stage>/<run>/.
+      # Interim until the comparison reads from Neo4j (#159).
+      COMPARISON_RUNS_DIR: /app/compare
     depends_on:
       neo4j:
         condition: service_healthy
@@ -65,6 +68,7 @@ services:
       retries: 20
     volumes:
       - graph-run:/graph-run:ro
+      - ${COMPARISON_RUNS_HOST_DIR:-./backend/comparison-runs}:/app/compare:ro
 
   frontend:
     image: "${SUNSETTRACKER_FRONTEND_IMAGE:-ghcr.io/amosproj/amos2026ws01-legacy-migrator-frontend:${SUNSETTRACKER_IMAGE_TAG:-develop}}"

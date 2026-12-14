@@ -58,7 +58,7 @@ describe('App', () => {
     expect(panels[2]?.className).toContain('hidden');
 
     expect(container.textContent).toContain('Query Terminal');
-    const diffTab = Array.from(container.querySelectorAll('a')).find((link) => link.textContent?.includes('Git Comparisons'));
+    const diffTab = Array.from(container.querySelectorAll('a')).find((link) => link.textContent?.includes('Stage Comparison'));
     expect(diffTab).toBeDefined();
     act(() => {
       diffTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
@@ -67,7 +67,7 @@ describe('App', () => {
     expect(panels[0]?.className).toContain('hidden');
     expect(panels[1]?.className).not.toContain('hidden');
     expect(panels[2]?.className).toContain('hidden');
-    expect(container.textContent).toContain('Change explanations');
+    expect(container.textContent).toContain('Stage comparison');
 
     const viewsTab = Array.from(container.querySelectorAll('a')).find((link) => link.textContent?.includes('arc42 Architecture Views'));
     expect(viewsTab).toBeDefined();
@@ -106,9 +106,9 @@ describe('App', () => {
     // Verify user inquiry is now part of the conversation
     expect(container.textContent).toContain(firstSuggestion);
 
-    // Navigate to Git Comparisons tab
+    // Navigate to Stage Comparison tab
     const diffTab = Array.from(container.querySelectorAll('a')).find(
-      (link) => link.textContent?.includes('Git Comparisons')
+      (link) => link.textContent?.includes('Stage Comparison')
     );
     expect(diffTab).toBeDefined();
     act(() => {
@@ -143,7 +143,7 @@ describe('App', () => {
       link.textContent?.includes('Query Terminal'),
     );
     const diffLink = Array.from(container.querySelectorAll('a')).find((link) =>
-      link.textContent?.includes('Git Comparisons'),
+      link.textContent?.includes('Stage Comparison'),
     );
     const arc42Link = Array.from(container.querySelectorAll('a')).find((link) =>
       link.textContent?.includes('arc42 Architecture Views'),
@@ -191,7 +191,7 @@ describe('App', () => {
       });
 
       const diffTab = Array.from(container.querySelectorAll('a')).find((link) =>
-        link.textContent?.includes('Git Comparisons'),
+        link.textContent?.includes('Stage Comparison'),
       );
       act(() => {
         diffTab?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
@@ -226,7 +226,7 @@ describe('App', () => {
     }
   });
 
-  it('syncs comparison across Navbar, Chat, Git Comparisons, and arc42, preserves view-local state, and handles popstate', async () => {
+  it('syncs comparison across Navbar, Chat, Stage Comparison, and arc42, preserves view-local state, and handles popstate', async () => {
     const { container, root } = renderApp();
     await flushEffects();
 
@@ -234,7 +234,7 @@ describe('App', () => {
       const links = Array.from(container.querySelectorAll('header nav a'));
       return {
         chat: links.find((link) => link.textContent?.includes('Query Terminal')),
-        diff: links.find((link) => link.textContent?.includes('Git Comparisons')),
+        diff: links.find((link) => link.textContent?.includes('Stage Comparison')),
         arc42: links.find((link) => link.textContent?.includes('arc42 Architecture Views')),
       };
     };
@@ -260,7 +260,7 @@ describe('App', () => {
     expect(nav.diff?.getAttribute('href')).toBe('/diff?comparison=catalog-monolith-to-service');
     expect(nav.arc42?.getAttribute('href')).toBe('/arc42?comparison=catalog-monolith-to-service');
 
-    // Verify Git Comparisons reflects catalog-monolith-to-service
+    // Verify Stage Comparison reflects catalog-monolith-to-service
     act(() => {
       nav.diff?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
     });
@@ -273,9 +273,9 @@ describe('App', () => {
 
     expect(diffPanel?.className).not.toContain('hidden');
     expect(diffPanel?.textContent).toContain('Catalog: Monolith → Service (Cross-Repo)');
-    expect(diffPanel?.textContent).toContain('Legacy & Target · Different Repos');
-    expect(diffPanel?.textContent).toContain('legacy-example-monolith');
-    expect(diffPanel?.textContent).toContain('legacy-example-catalog-service');
+    // The stage comparison takes its stages from the selected comparison's snapshots.
+    expect(diffPanel?.textContent).toContain('Earlier stagestep-05');
+    expect(diffPanel?.textContent).toContain('Later stagestep-06');
 
     // Verify arc42 Architecture Views reflects catalog-monolith-to-service
     act(() => {

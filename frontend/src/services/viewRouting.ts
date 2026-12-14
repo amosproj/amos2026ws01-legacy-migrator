@@ -3,7 +3,7 @@ import { DEFAULT_COMPARISON_ID, isValidComparisonId } from './comparisons';
 
 export const APP_VIEWS: readonly AppViewDefinition[] = [
   { id: 'chat', path: '/chat', label: 'Query Terminal' },
-  { id: 'diff', path: '/diff', label: 'Git Comparisons' },
+  { id: 'diff', path: '/diff', label: 'Stage Comparison' },
   { id: 'arc42', path: '/arc42', label: 'arc42 Architecture Views' },
 ];
 
