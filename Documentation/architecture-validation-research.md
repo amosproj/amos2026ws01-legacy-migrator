@@ -183,7 +183,7 @@ All curated statements in [step-06.yaml](../backend/expectations/step-06.yaml) u
    - **Structured YAML (`.yaml`):** Validated by Pydantic with locked `pyyaml==6.0.3`; easy for humans and AI agents to read and write (demonstrated in [step-06.yaml](../backend/expectations/step-06.yaml)).
    - **Plain-text bullet list (`.txt` / `.md`):** Minimal line-by-line format similar to `#130`'s example snippet.
 
-Because the core backend validation engine accepts `ValidationRequest(evaluatedStage, evaluatedBaselineStage?, fileStage?, statements[])`, **all three UI options call the exact same backend engine**.
+Because the core backend validation engine accepts `ValidationRequest(evaluatedStage, evaluatedBaselineStage?, fileStage?, fileBaselineStage?, statements[])`, **all three UI options call the exact same backend engine**.
 This decoupling keeps Phase 1 and Phase 2 completely unblocked.
 
 ## 7. Phased Implementation Plan and Verification
@@ -193,7 +193,6 @@ This decoupling keeps Phase 1 and Phase 2 completely unblocked.
 - **Phase 1 (Complete in Sprint 9 — Research and Curated Expectations):**
   - [architecture-validation-research.md](architecture-validation-research.md) (this document) linked in [README.md](README.md).
   - [step-06.yaml](../backend/expectations/step-06.yaml) with automated integrity tests in [test_architecture_expectations_fixture.py](../backend/tests/test_architecture_expectations_fixture.py).
-  - Detailed design specification in [2026-12-11-architecture-validation-design.md](../docs/superpowers/specs/2026-12-11-architecture-validation-design.md).
 - **Phase 2 (Optional in Sprint 9 — Unblocked Backend Core):**
   - Implement the UI-independent Approach 2 validator engine (`ValidationRequest`, `ValidationReport`, `SpanEvidence`, `CoverageReceipt`, Step 1 planner, Step 2 `code_symbols` adapter + `(stage, component, domain)` coverage gate, Step 3 judge + Python citation check).
   - Add a CLI runner (like `backend/app/stage_compare.py`) and offline unit and integration tests against `backend/tests/fixtures/catalog-step-06-handoff/` with `MockLlmProvider` to prove `Confirmed` and `Contradicted` on `code_symbols` and deterministic `Unclear` for unloaded components (`monolith`) and absent runtime extractors (`#181`–`#184`).
