@@ -155,8 +155,9 @@ describe('Frontend API Service', () => {
       expect(res.thinking).toBe('Let me check');
     });
 
-    it('validates and deduplicates evidence fragments', async () => {
+    it('validates evidence and preserves distinct symbols sharing a pinned URL in stream order', async () => {
       const position = {
+        stage: 'step-06',
         repoId: 'legacy-example-catalog-service',
         path: 'src/main/java/com/ibm/catalog/CategoryResource.java',
         commitSha: '474422cf156eb9bcce4267578b089a15edcc3733',
@@ -168,6 +169,22 @@ describe('Frontend API Service', () => {
         position,
         githubUrl: validUrl,
         fragment: '@Path("/CustomerOrderServicesWeb/jaxrs/Category")',
+        symbol: {
+          snapshotId: 'catalog-snapshot',
+          observationId: 'category-resource',
+          name: 'CategoryResource',
+          kind: 'class',
+          sourceStatus: 'source_backed',
+        },
+      };
+      const secondItem = {
+        ...validItem,
+        symbol: {
+          ...validItem.symbol,
+          observationId: 'list-categories',
+          name: 'listCategories',
+          kind: 'method',
+        },
       };
 
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -177,7 +194,7 @@ describe('Frontend API Service', () => {
               type: 'evidence',
               text: JSON.stringify([
                 validItem,
-                validItem,
+                secondItem,
                 { ...validItem, githubUrl: validUrl.replace('github.com', 'evil.example.com') },
                 { ...validItem, position: { ...position, commitSha: 'not-a-sha' } },
                 { ...validItem, githubUrl: validUrl.replace('#L17-L17', '#L99-L99') },
@@ -194,8 +211,7 @@ describe('Frontend API Service', () => {
         noopCallbacks,
       );
 
-      expect(res.evidence).toHaveLength(1);
-      expect(res.evidence[0]?.githubUrl).toBe(validUrl);
+      expect(res.evidence).toEqual([validItem, secondItem]);
     });
 
     it('flushes a trailing NDJSON line at EOF without a trailing newline', async () => {
