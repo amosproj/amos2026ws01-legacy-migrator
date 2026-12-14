@@ -60,6 +60,5 @@ expectations:
   - id: "EXP-07"
     statement: "The latest commit on catalog-service received approval from the security team."
     questionRef: "out-of-scope"
-    domains:
-      - "code_symbols"
+    domains: []
     expectedVerdictForTest: "Unclear"

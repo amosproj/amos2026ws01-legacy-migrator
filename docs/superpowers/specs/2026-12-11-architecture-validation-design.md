@@ -108,8 +108,8 @@ Every design rule below notes its source:
 - **[User decision]** Keep the backend validation engine independent of how the user submits statements (Chat page, file upload, or CLI).
 - The core engine accepts one typed `ValidationRequest`:
   - `evaluatedStage`: required target migration stage (for example, `step-06`).
-  - `evaluatedBaselineStage`: optional earlier stage for transition claims (for example, `step-05`).
-  - `fileStage`: optional default stage from an expectation file, recorded in `ValidationReport` so callers always see both `fileStage` and `evaluatedStage` **[User decision]** (Choice 3B; aligned with `#159`, `#158`, `#161`, `#180`).
+  - `evaluatedBaselineStage`: optional earlier stage for transition claims (for example, `step-05`). When a caller overrides `evaluatedStage`, the validator ignores any file `baselineStage` that is equal to or newer than `evaluatedStage` and rejects requests where `evaluatedBaselineStage == evaluatedStage`.
+  - `fileStage` and `fileBaselineStage`: optional defaults from an expectation file, recorded in `ValidationReport` so callers always see both file defaults and evaluated stages **[User decision]** (Choice 3B; aligned with `#159`, `#158`, `#161`, `#180`).
   - `statements`: list of `ExpectationStatement(id, statement, questionRef?)` items.
 - Thin input adapters convert any chosen input surface into `ValidationRequest`:
   - **File adapter (YAML or plain text):** Parses a versioned file from the repository and removes any test-only metadata (such as `expectedVerdictForTest`) before any LLM prompt.
@@ -128,19 +128,21 @@ For each `ExpectationStatement` in `ValidationRequest`:
      - `kafka` (`#184`: topics, broker containers, producers, consumers, cross-component vs self-consumption)
      - `code_symbols` (current pipeline: components, files, classes, methods, functions, fields, and `CALLS`/`IMPORTS`/`REFERENCES` links; does not include raw file contents or `@Path(...)` values)
    - Output (validated by Pydantic JSON schema):
-     - `domains`: 1 to 3 required domains from the six-domain enum above.
+     - `domains`: 0 to 3 domains from the six-domain enum above. Return an empty list (`[]`) with `outOfScopeReason` when the statement falls outside all six graph domains (for example, security approvals or commit-review metadata).
+     - `outOfScopeReason`: optional short reason required when `domains` is empty.
      - `components`: optional list of component hints (such as `catalog-service`, `monolith`). Empty means stage-wide.
      - `keywords`: optional path, table, topic, or symbol hints (such as `ProductResource`, `product-price-updated`).
      - `needsBaseline`: boolean (`true` when the statement compares against `evaluatedBaselineStage`, such as "no longer").
    - If the LLM returns invalid JSON or an unknown domain, retry once with a strict JSON reminder; if it still fails, return `Unclear` with reason `planner_output_invalid`.
 
 2. **Step 2 — Deterministic Scoped Retrieval and Coverage Gate (Python):**
+   - If `domains` is empty, stop immediately before querying Neo4j and return `Unclear` with reason `unsupported_domain` (including `outOfScopeReason` in the justification).
+   - If `needsBaseline` is `true` and `evaluatedBaselineStage` is absent or not loaded (including after a stage override clears a file `baselineStage` equal to or newer than `evaluatedStage`), stop immediately and return `Unclear` with reason `baseline_stage_unavailable`.
    - Resolve the target stage snapshot (and baseline snapshot when `needsBaseline` is `true`).
    - **Coverage-gate granularity [Assistant call]:** Check `DomainCoverageStatus` (`"complete"`, `"partial"`, `"unknown"`, aligned with PR `#196`'s `CoverageStatus` vocabulary) per `(stage, component, domain)`.
      - Status `"complete"` means the domain extractor ran on all files of its own file types for that component and recorded unsupported constructs as explicit `UnresolvedSymbolObservation` or `unresolved` graph facts (`code_symbols` ignores non-code files owned by `#181`–`#184` so `catalog-step-06-handoff` evaluates cleanly).
      - Status `"partial"` (extractor failed mid-run or skipped files of its own type) or `"unknown"` (domain extractor did not run) stops before Step 3 and immediately returns `Unclear` with a clear justification that names the absent component and domain.
-     - **Loaded vs. absent components:** Compare loaded Neo4j components against the stage's `stage.json` manifest. If a stage-declared component is absent from Neo4j (`component_not_loaded`, such as `monolith` in the single-component `catalog-step-06-handoff` fixture), stop and return `Unclear`. If a completely ingested stage omits a named component from `stage.json` (`component_absent_from_stage`, such as `catalog-service` at `step-05`), pass that verified stage-manifest absence fact to Step 3 (existence claims become `Contradicted`; cross-component relation claims become `Unclear`).
-   - If `needsBaseline` is `true` and `evaluatedBaselineStage` is absent or not loaded, stop and return `Unclear` with reason `baseline_stage_unavailable`.
+     - **Loaded vs. absent components:** Compare loaded Neo4j components against the stage's `stage.json` manifest. If a stage-declared component is absent from Neo4j (`component_not_loaded`, such as `monolith` in the single-component `catalog-step-06-handoff` fixture), stop and return `Unclear`. If a completely ingested stage omits a named component from `stage.json` (`component_absent_from_stage`, such as `catalog-service` at `step-05`), pass that verified stage-manifest absence fact (`SpanEvidence` on `stage.json` once Gap 2 lands, or a stage-manifest `CoverageReceipt`) to Step 3 (existence claims become `Contradicted`; cross-component relation claims become `Unclear`).
    - **Graph-facts-only retrieval [User decision]:** Query only structured graph records from Neo4j (or run-folder handoff records in Phase 2) for the selected domains (Choice 1A; aligned with `#159`, `#158`, `#161`, `#162`). Do **not** pass raw `SourceFragment` file contents into Step 3's prompt.
    - Build a compact `EvidenceBundle` where each item receives a short local tag (`E1`, `E2`, ...) mapped in Python to a typed `EvidenceItem`:
      - **`SpanEvidence` (`kind: "source_span"`):** Verified graph fact backed by a `SourceSpan` (`repoId`, `commitSha`, `path`, `startLine`, `endLine`, `locator`, optional `graphNodeId` for `#162`).
@@ -189,30 +191,49 @@ Because Section 6.1 decouples the core backend engine from the input channel, Ph
    - **Structured YAML (`.yaml`):** Validated by Pydantic (with `pyyaml==6.0.3` already in `backend/pyproject.toml`), easy for both humans and AI agents to read and write. Proposed example path: `backend/expectations/step-06.yaml`.
    - **Plain-text bullet list (`.txt` or `.md`):** Minimal syntax like `#130`'s example snippet, parsed line by line into `ExpectationStatement` items.
 
-Draft example statements for `step-06` (valid in YAML, plain text, or Chat):
+Curated example statements for `step-06` (stored in `backend/expectations/step-06.yaml`, valid in YAML, plain text, or Chat):
 
 ```yaml
 schemaVersion: "1.0.0"
 stage: "step-06" # default target stage; caller can override
 baselineStage: "step-05" # optional default baseline stage for transition claims
-description: "Expected architecture for Catalog extraction at step-06."
+description: "Curated architectural expectations for Catalog extraction from step-05 to step-06."
 expectations:
   - id: "EXP-01"
     statement: "The catalog-service runs as a separate deployment."
     questionRef: "Q1"
+    domains: ["deployments"]
+    expectedVerdictForTest: "Confirmed"
   - id: "EXP-02"
     statement: "The /CustomerOrderServicesWeb/jaxrs/Product endpoint is no longer served by the monolith."
     questionRef: "Q4"
+    domains: ["proxy_routes"]
+    expectedVerdictForTest: "Confirmed"
   - id: "EXP-03"
     statement: "The catalog-service and the monolith do not share a physical database table."
     questionRef: "Q5"
+    domains: ["databases"]
+    expectedVerdictForTest: "Confirmed"
   - id: "EXP-04"
+    statement: "The catalog-service publishes price updates to the monolith on Kafka topic product-price-updated."
+    questionRef: "Q5"
+    domains: ["kafka"]
+    expectedVerdictForTest: "Confirmed"
+  - id: "EXP-05"
     statement: "The monolith makes no direct HTTP calls to catalog-service."
     questionRef: "Q5"
-  - id: "EXP-05"
+    domains: ["http_clients"]
+    expectedVerdictForTest: "Confirmed"
+  - id: "EXP-06"
     statement: "The monolith serves all /CustomerOrderServicesWeb/jaxrs/Category requests."
     questionRef: "Q4"
+    domains: ["proxy_routes"]
     expectedVerdictForTest: "Contradicted" # test-only metadata, never sent to the LLM
+  - id: "EXP-07"
+    statement: "The latest commit on catalog-service received approval from the security team."
+    questionRef: "out-of-scope"
+    domains: []
+    expectedVerdictForTest: "Unclear"
 ```
 
 ### 6.5 Test Strategy

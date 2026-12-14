@@ -205,7 +205,7 @@ Create `Documentation/architecture-validation-research.md` with these exact 7 se
 3. **`## 3. Required Graph Data and Gap Analysis (#159, #181–#184)`:**
    - Map all six query domains (`deployments`, `proxy_routes`, `http_clients`, `databases`, `kafka`, `code_symbols`) plus stage context and dual-stage transition checks to `#159`, `#161`, `#181`, `#182`, `#183`, and `#184`.
    - Document all **8 concrete gaps** with exact evidence citations from the repo:
-     - **Gap 1:** Per-`(component, domain)` `ExtractionCoverage` + `scannedFileCount` (`#159`, PR `#196`).
+     - **Gap 1:** Per-`(component, domain)` `DomainCoverageStatus` (`"complete"`, `"partial"`, `"unknown"`) + `scannedFileCount` (`#159`, PR `#196`).
      - **Gap 2:** Umbrella files (`scripts-docker/`, `stage.json`, `STEPS.md`) and `Dockerfile*` glob absent from `local_git.py` and `reference-source.yaml` (`#181`).
      - **Gap 3:** Explicit `reachability: "active" | "shadowed"` status for dead monolith routes `CategoryResource` and `ProductResource` (`#182`).
      - **Gap 4:** Independent `http_clients` coverage status separate from nginx `proxy_routes` (`#182`).
@@ -215,7 +215,7 @@ Create `Documentation/architecture-validation-research.md` with these exact 7 se
      - **Gap 8:** Dual-stage retrieval across `evaluatedBaselineStage` (`step-05`) and `evaluatedStage` (`step-06`) for transition claims (`#159`, `#161`).
 4. **`## 4. Evidence Contract, Coverage Gate, and Verdict Rules`:**
    - Document Decisions `1A` (graph facts only in Step 3; optional post-verdict display previews via `source_fragments.py`), `2A` (`SpanEvidence` + commit-pinned `CoverageReceipt` for complete zero-match absence scans, aligned with `#159` and `#35`), and `3B` (override file stage defaults and report both `fileStage` and `evaluatedStage`).
-   - Document the `(stage, component, domain)` coverage gate (`"complete"` vs. `"partial"` / `"not_extracted"` / `"component_not_loaded"`) and the mandatory Python citation verification override to `Unclear`.
+   - Document the `(stage, component, domain)` coverage gate (`"complete"` vs. `"partial"` / `"unknown"`, plus `component_not_loaded` vs. `component_absent_from_stage`, `unsupported_domain`, and `baseline_stage_unavailable`) and the mandatory Python citation verification override to `Unclear`.
 5. **`## 5. Concrete Walkthrough: step-05 to step-06 Examples`:**
    - Walk through every item (`EXP-01` through `EXP-07`) in `backend/expectations/step-06.yaml` with expected verdict, required domain(s), exact verified evidence locators (citing `stage-comparison-research.md` §3 and §6 and `acceptance_baseline_catalogue.json`), and what happens if run against `step-05` vs. `step-06`.
    - Explicitly explain the `#130` `/catalog` shorthand vs. the real `/CustomerOrderServicesWeb/jaxrs/Category` and `/Product` routes.
