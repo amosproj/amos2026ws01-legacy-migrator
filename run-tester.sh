@@ -83,34 +83,64 @@ if [[ "$platform" == Linux && "$docker_context" != desktop-linux ]]; then
     export TESTER_NEO4J_PORT
     printf 'Neo4j will listen on 127.0.0.1:%s.\n' "$TESTER_NEO4J_PORT"
 fi
-if [[ -z "${SUNSETTRACKER_SSH_KEY:-}" && -n "${SSH_AUTH_SOCK:-}" ]] &&
-    ssh-add -l >/dev/null 2>&1; then
-    agent_socket="$SSH_AUTH_SOCK"
-    if [[ "$platform" == Darwin || "$docker_context" == desktop-linux ]]; then
-        agent_socket=/run/host-services/ssh-auth.sock
-    fi
-    auth=(--volume "$agent_socket:/run/reference-ssh-agent:ro"
-        --env SSH_AUTH_SOCK=/run/reference-ssh-agent)
-else
-    ssh_key="${SUNSETTRACKER_SSH_KEY:-$HOME/.ssh/id_ed25519}"
-    if [[ ! -f "$ssh_key" ]]; then
-        printf 'Load your GitHub key into ssh-agent or set SUNSETTRACKER_SSH_KEY to its path. See SETUP.md.\n' >&2
-        exit 1
-    fi
-    ssh_key="$(cd -- "$(dirname -- "$ssh_key")" && pwd -P)/$(basename -- "$ssh_key")"
-    auth=(--volume "$ssh_key:/run/reference-ssh-key:ro")
-fi
-docker volume create sunsettracker-reference-checkout >/dev/null
-
 ollama_pid=
 compose_started=
+ssh_agent_started=false
+ssh_agent_pid=
+ssh_agent_dir=
 cleanup() {
     if [[ -n "$compose_started" ]]; then "${compose[@]}" down --volumes || true; fi
     if [[ -n "$ollama_pid" ]]; then kill "$ollama_pid" 2>/dev/null || true; fi
+    if $ssh_agent_started; then
+        kill "$ssh_agent_pid" 2>/dev/null || true
+        rmdir "$ssh_agent_dir" 2>/dev/null || true
+    fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+SUNSETTRACKER_UID="$(id -u)"
+SUNSETTRACKER_GID="$(id -g)"
+export SUNSETTRACKER_UID SUNSETTRACKER_GID
+if ! ssh-add -l >/dev/null 2>&1; then
+    command -v ssh-agent >/dev/null || { printf 'Install OpenSSH client tools first. See SETUP.md.\n' >&2; exit 1; }
+    ssh_agent_dir="$(mktemp -d "${TMPDIR:-/tmp}/sunsettracker-ssh-agent.XXXXXX")"
+    agent_socket="$ssh_agent_dir/agent.sock"
+    agent_output="$(ssh-agent -a "$agent_socket" -s)"
+    ssh_agent_pid="$(printf '%s\n' "$agent_output" | sed -n 's/^SSH_AGENT_PID=\([0-9][0-9]*\);.*/\1/p')"
+    if [[ -z "$ssh_agent_pid" ]]; then
+        printf 'Could not start ssh-agent. See SETUP.md.\n' >&2
+        exit 1
+    fi
+    export SSH_AUTH_SOCK="$agent_socket" SSH_AGENT_PID="$ssh_agent_pid"
+    ssh_agent_started=true
+fi
+ssh_key=
+if [[ -n "${SUNSETTRACKER_SSH_KEY:-}" ]]; then
+    ssh_key="$SUNSETTRACKER_SSH_KEY"
+elif ! ssh-add -l >/dev/null 2>&1; then
+    ssh_key="$HOME/.ssh/id_ed25519"
+else
+    ssh_key=
+fi
+if [[ -n "$ssh_key" ]]; then
+    if [[ ! -f "$ssh_key" ]]; then
+        printf 'GitHub SSH key not found: %s. Load a key into ssh-agent or set SUNSETTRACKER_SSH_KEY. See SETUP.md.\n' "$ssh_key" >&2
+        exit 1
+    fi
+    ssh-add "$ssh_key"
+fi
+if ! ssh-add -l >/dev/null 2>&1; then
+    printf 'No SSH identities are loaded. Add a GitHub key with ssh-add and retry.\n' >&2
+    exit 1
+fi
+agent_socket="$SSH_AUTH_SOCK"
+if [[ "$platform" == Darwin || "$docker_context" == desktop-linux ]]; then
+    agent_socket=/run/host-services/ssh-auth.sock
+fi
+export SUNSETTRACKER_SSH_AUTH_SOCK="$agent_socket"
+docker volume create sunsettracker-reference-checkout >/dev/null
 
 export OLLAMA_HOST="127.0.0.1:$TESTER_OLLAMA_PORT"
 if $reuse_ollama; then
@@ -132,7 +162,8 @@ if [[ -z "${SUNSETTRACKER_BACKEND_IMAGE:-}" && -z "${SUNSETTRACKER_FRONTEND_IMAG
 fi
 compose_started=1
 "${compose[@]}" up --no-build "${pull_options[@]}" -d --wait neo4j
-"${compose[@]}" run --rm --no-deps "${pull_options[@]}" "${auth[@]}" ingestion
+"${compose[@]}" run --rm --no-deps "${pull_options[@]}" ingestion
+"${compose[@]}" run --rm --no-deps volume-init
 if ! "${compose[@]}" up --no-build "${pull_options[@]}" -d --wait backend frontend; then
     "${compose[@]}" logs backend frontend || true
     exit 1

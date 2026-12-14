@@ -10,6 +10,7 @@ on:
       - "docker-compose*.yaml"
       - "run-tester.sh"
       - "run-tester.ps1"
+      - "scripts/test_container_ingestion.sh"
       - ".env.example"
       - "backend/code-ingestion-pipeline/tester_ingest.py"
       - "backend/code-ingestion-pipeline/config/**"
@@ -23,6 +24,7 @@ on:
       - "docker-compose*.yaml"
       - "run-tester.sh"
       - "run-tester.ps1"
+      - "scripts/test_container_ingestion.sh"
       - ".env.example"
       - "backend/code-ingestion-pipeline/tester_ingest.py"
       - "backend/code-ingestion-pipeline/config/**"
@@ -192,6 +194,8 @@ jobs:
         run: |
           bash -n run-tester.sh
           shellcheck -S warning run-tester.sh
+          bash -n scripts/test_container_ingestion.sh
+          shellcheck -S warning scripts/test_container_ingestion.sh
 
       - name: Validate run-tester.ps1
         run: >-

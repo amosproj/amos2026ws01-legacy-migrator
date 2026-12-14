@@ -18,19 +18,10 @@ services:
     image: *backend-image
     platform: linux/amd64
     user: "0:0"
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - |
-        if [ -f /run/reference-ssh-key ]; then
-          exec ssh-agent /bin/sh -ec '
-            ssh-add -q - < /run/reference-ssh-key
-            exec python /tester/tester_ingest.py
-          '
-        fi
-        exec python /tester/tester_ingest.py
+    entrypoint: [python, /tester/tester_ingest.py]
     environment:
       NEO4J_URI: bolt://neo4j:7687
+      SSH_AUTH_SOCK: /run/reference-ssh-agent
       GIT_SSH_COMMAND: >-
         ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes
         -o UserKnownHostsFile=/tester/github_known_hosts
@@ -43,18 +34,44 @@ services:
       - graph-run:/graph-run
       - reference-checkout:/reference-workspace
       - ./backend/code-ingestion-pipeline/config/github_known_hosts:/tester/github_known_hosts:ro
+      - "${SUNSETTRACKER_SSH_AUTH_SOCK:-/run/host-services/ssh-auth.sock}:/run/reference-ssh-agent:ro"
+
+  volume-init:
+    image: *backend-image
+    platform: linux/amd64
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - chown -R "${SUNSETTRACKER_UID:-10001}:${SUNSETTRACKER_GID:-10001}" /reference-workspace /graph-run
+    volumes:
+      - graph-run:/graph-run
+      - reference-checkout:/reference-workspace
 
   backend:
     image: *backend-image
     platform: linux/amd64
+    user: "0:0"
+    entrypoint: [python, -m, app.container_entrypoint]
+    # Compose drops the image CMD when entrypoint is set.
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000"]
     ports:
       - "127.0.0.1:${TESTER_BACKEND_PORT:-8000}:8000"
     environment:
       NEO4J_URI: bolt://neo4j:7687
       GRAPH_RUN_DIR: /graph-run/current
+      INGESTION_SOURCE: ssh://git@github.com/legacy-modernization-example/legacy-example-stages
+      INGESTION_WORKSPACE: /reference-workspace
+      INGESTION_OUTPUT_DIR: /graph-run/ingestion
+      SSH_AUTH_SOCK: /run/reference-ssh-agent
+      GIT_SSH_COMMAND: >-
+        ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes
+        -o UserKnownHostsFile=/app/code-ingestion-pipeline/config/github_known_hosts
       LLM_BASE_URL: http://host.docker.internal:${TESTER_OLLAMA_PORT:-11434}/v1
       LLM_NAME: ${LLM_NAME:-qwen3.5:2b}
       LLM_EXTRA_BODY: '{"reasoning_effort":"none","think":false,"temperature":0}'
+      SUNSETTRACKER_UID: "${SUNSETTRACKER_UID:-10001}"
+      SUNSETTRACKER_GID: "${SUNSETTRACKER_GID:-10001}"
     depends_on:
       neo4j:
         condition: service_healthy
@@ -64,7 +81,9 @@ services:
       timeout: 5s
       retries: 20
     volumes:
-      - graph-run:/graph-run:ro
+      - graph-run:/graph-run
+      - reference-checkout:/reference-workspace
+      - "${SUNSETTRACKER_SSH_AUTH_SOCK:-/run/host-services/ssh-auth.sock}:/run/reference-ssh-agent:ro"
 
   frontend:
     image: "${SUNSETTRACKER_FRONTEND_IMAGE:-ghcr.io/amosproj/amos2026ws01-legacy-migrator-frontend:${SUNSETTRACKER_IMAGE_TAG:-develop}}"

@@ -30,10 +30,29 @@ from fastapi.responses import StreamingResponse
 from shared_contracts.records import SnapshotIdentity
 
 from .graph_fragments import resolve_question_fragments
+from .ingestion import (
+    IngestionAlreadyRunning,
+    IngestionError,
+    IngestionJob,
+    IngestionService,
+    StageListUnavailable,
+    UnknownStageError,
+    create_ingestion_runner,
+    create_stage_lister,
+)
 from .llm import LlmError, create_llm_provider
 from .query_service import QueryService, create_query_service
 from .repositories import list_repositories
-from .schemas import ChatRequest, DiffFile, DiffRequest, DiffResponse, HealthResponse
+from .schemas import (
+    ChatRequest,
+    DiffFile,
+    DiffRequest,
+    DiffResponse,
+    HealthResponse,
+    IngestionRequest,
+    IngestionStatusResponse,
+    StageListResponse,
+)
 from .source_fragments import (
     FragmentPosition,
     SourceFragment,
@@ -63,12 +82,28 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     provider = create_llm_provider()
     app.state.llm_provider = provider
     app.state.query_service = create_query_service(provider)
-    fetcher, identity, config_error = await run_in_threadpool(_load_source_context)
+    await run_in_threadpool(_reload_source_context, app)
+    app.state.ingestion_service = IngestionService(
+        runner=create_ingestion_runner(graph_run_dir=_graph_run_dir()),
+        list_stages=create_stage_lister(),
+        on_success=lambda outcome: _reload_source_context(app),
+    )
+    yield
+    await provider.aclose()
+
+
+def _reload_source_context(app: FastAPI) -> None:
+    """Load the current graph run so chat uses the latest ingested snapshot."""
+    fetcher, identity, config_error = _load_source_context()
     app.state.fragment_fetcher = fetcher
     app.state.graph_identity = identity
     app.state.graph_config_error = config_error
-    yield
-    await provider.aclose()
+
+
+def _graph_run_dir() -> Path | None:
+    """The folder the chat reads its snapshot from; unset means no published run."""
+    value = os.environ.get("GRAPH_RUN_DIR", "").strip()
+    return Path(value) if value else None
 
 
 def _load_source_context() -> tuple[
@@ -77,6 +112,11 @@ def _load_source_context() -> tuple[
     run_path = os.environ.get("GRAPH_RUN_DIR", "").strip()
     source_path = os.environ.get("SOURCE_LOAD_RESULT", "").strip()
     if not run_path and not source_path:
+        return None, None, None
+    # A stack without a startup preload publishes its first run after a UI ingestion.
+    if run_path and not any(
+        (Path(run_path) / name).exists() for name in ("snapshot-identity.json", "sources.jsonl")
+    ):
         return None, None, None
 
     export = Path(run_path) / "sources.jsonl" if run_path else Path(source_path)
@@ -127,6 +167,62 @@ def health() -> HealthResponse:
         service=SERVICE_NAME,
         version=VERSION,
         model=app.state.llm_provider.name,
+    )
+
+
+@app.get("/api/ingestion/stages", response_model=StageListResponse)
+def ingestion_stages() -> StageListResponse:
+    """List the reference stages that can be ingested."""
+    service: IngestionService = app.state.ingestion_service
+    try:
+        return StageListResponse(stages=service.stages())
+    except StageListUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail={"code": "stage_list_unavailable", "message": str(exc)}
+        ) from exc
+
+
+@app.get("/api/ingestion", response_model=IngestionStatusResponse)
+def ingestion_status() -> IngestionStatusResponse:
+    """Return the current ingestion job state."""
+    return _ingestion_response(app.state.ingestion_service.status())
+
+
+@app.post("/api/ingestion", response_model=IngestionStatusResponse, status_code=202)
+async def start_ingestion(request: IngestionRequest) -> IngestionStatusResponse:
+    """Start ingesting one reference stage in the background."""
+    service: IngestionService = app.state.ingestion_service
+    try:
+        job = await run_in_threadpool(service.start, request.step_id)
+    except UnknownStageError as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "unknown_stage", "message": str(exc)}
+        ) from exc
+    except StageListUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail={"code": "stage_list_unavailable", "message": str(exc)}
+        ) from exc
+    except IngestionAlreadyRunning as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "ingestion_running", "message": str(exc)}
+        ) from exc
+    except IngestionError as exc:
+        raise HTTPException(
+            status_code=400, detail={"code": "ingestion_failed", "message": str(exc)}
+        ) from exc
+    return _ingestion_response(job)
+
+
+def _ingestion_response(job: IngestionJob) -> IngestionStatusResponse:
+    return IngestionStatusResponse(
+        status=job.status.value,
+        step_id=job.step_id,
+        snapshot_id=job.snapshot_id,
+        entity_count=job.entity_count,
+        relationship_count=job.relationship_count,
+        error=job.error,
+        started_at=job.started_at.isoformat() if job.started_at else None,
+        finished_at=job.finished_at.isoformat() if job.finished_at else None,
     )
 
 

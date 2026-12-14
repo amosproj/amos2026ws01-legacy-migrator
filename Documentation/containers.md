@@ -9,6 +9,25 @@ From the repository root, run `docker compose up --build` for a development smok
 test with the mock LLM provider. Open <http://localhost:3000> and check
 <http://localhost:8000/api/health>. Stop this stack with `docker compose down`.
 
+### Ingestion from the UI
+
+The development stack starts without preloading a stage. To ingest one from the
+Query Terminal, the backend needs an `ssh-agent` with a GitHub key that can read
+the reference stages, as described in the [tester setup](../SETUP.md). Load the
+key with `ssh-add` and set these variables in `.env` before
+`docker compose up --build`.
+
+| Docker | `SUNSETTRACKER_SSH_AUTH_SOCK` | `SUNSETTRACKER_UID` / `SUNSETTRACKER_GID` |
+| --- | --- | --- |
+| Docker Desktop (macOS, Windows, Linux) | `/run/host-services/ssh-auth.sock` | not needed |
+| Docker Engine on Linux | value of `echo $SSH_AUTH_SOCK` | output of `id -u` / `id -g` |
+
+Without an agent the stack still starts, and the stage selector reports
+“No SSH agent is forwarded to the backend”. The checkout and ingestion runs are
+kept in the `reference-checkout` and `graph-run` volumes; `docker compose down
+--volumes` removes them together with the Neo4j data. After a successful run the
+chat uses the published source export, as in the tester stack.
+
 To build an image pair for the tester launcher, use the integrated checkout
 containing the graph pipeline and tester setup.
 

@@ -42,19 +42,58 @@ DB2, Frontend Dojo, Monolith and Proxy. Check the read permissions with the
 reference organisation if you can open the stage repository but a component fails.
 
 On Linux and macOS, the launcher uses a loaded `ssh-agent` when available.
-For example, run `ssh-add ~/.ssh/id_ed25519` once if your agent is running.
-PowerShell uses `$HOME/.ssh/id_ed25519` as a read-only mount for the one-shot
-ingestion container. Bash can use the same key-file route. Set
-`SUNSETTRACKER_SSH_KEY` to the private key's path to select a different key
-or to use a specific key when your agent holds several identities. If the
-file has a passphrase, enter it at the SSH prompt in the launcher terminal.
+If no identity is loaded, the Bash launcher starts an agent and runs
+`ssh-add ~/.ssh/id_ed25519`; enter the passphrase in that terminal. Set
+`SUNSETTRACKER_SSH_KEY` to load a different key. On Windows, the PowerShell
+launcher uses the Windows OpenSSH Authentication Agent; load a key with
+`ssh-add` or let the launcher start the service and load
+`$HOME/.ssh/id_ed25519`. Docker Desktop forwards the agent socket to the
+containers. Keep the key loaded while SunsetTracker is running: the backend
+uses the agent when the UI starts another ingestion. The key itself is never
+mounted into the backend or copied into the image.
+
+The tester backend reads `reference-source.yaml` from the image, overrides the
+source with the umbrella repository's SSH URL, checks it out in the
+`reference-checkout` volume, and writes pipeline outputs under
+`/graph-run/ingestion`. The active chat source export is published under
+`/graph-run/current`. These paths and the SSH socket are configured by Compose;
+they are not host-side ingestion paths.
 
 With the commands in step 3, Linux containers clone the repositories,
 check the pinned component commits, run Graphify and import the graph into
 Neo4j. The Git checkout stays in the Docker volume
 `sunsettracker-reference-checkout` after shutdown. The next run reuses it,
 fetches from GitHub again and regenerates the graph and source export. The
-volume contains a local copy of the reference code on this Docker host.
+volume contains a local copy of the reference code on this Docker host. A
+short-lived root init service assigns the checkout and ingestion-run volumes
+to the current container UID/GID before the backend starts; the backend itself
+runs without root. A root-started backend entrypoint adds the numeric runtime
+UID/GID to the container account files before dropping privileges to launch
+Uvicorn; OpenSSH needs that account entry to use the forwarded agent. The
+launchers use the host UID/GID on Linux and macOS and `1000:1000` on Windows.
+
+The tester still preloads `step-06` during startup. In the app's Query Terminal,
+select an available stage and choose **Start ingestion** to run it without
+restarting SunsetTracker or using a host-side ingestion command. The UI polls
+the job and reports success only after ingestion and source-context reload
+complete. Only one ingestion runs at a time because the stages share the Git
+checkout and Graphify workspace. Until the Neo4j-backed, stage-aware chat read
+path is integrated, this selector changes the ingestion stage only; it does not
+change the active chat comparison. Current chat source lookup is Catalog-specific,
+so a stage without Catalog symbols (such as `step-05`) cannot answer the Catalog
+suggested queries.
+
+To repeat the containerized API workflow against the running tester, use the
+API URL printed by the launcher (and select a stage available to your account):
+
+```bash
+BASE_URL=http://127.0.0.1:8000 STEP_ID=step-05 ./scripts/test_container_ingestion.sh
+```
+
+The script checks the stage list, starts the same background job used by the
+UI, polls until completion, and requires a snapshot ID plus a non-empty entity
+count and a valid relationship count. It may take several minutes and re-ingests
+the selected stage.
 
 ### 3. Start from the SunsetTracker repo root
 
@@ -171,7 +210,9 @@ Optional tests against a real checkout or Neo4j list their prerequisites in the
 [ingestion test guide](backend/code-ingestion-pipeline/README.md#tests).
 For a manual frontend and API smoke test with the mock model, use
 `docker compose up --build` from the repository root.
-[Container guide](Documentation/containers.md#build-from-source)
+[Container guide](Documentation/containers.md#build-from-source) · To start an
+ingestion from that stack's UI, forward an SSH agent as described in
+[Ingestion from the UI](Documentation/containers.md#ingestion-from-the-ui).
 
 ## Graph-backed chat from a recorded export
 

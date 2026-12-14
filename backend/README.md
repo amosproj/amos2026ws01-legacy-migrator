@@ -68,7 +68,7 @@ Backend callers pass a reader for the selected snapshot to `app.symbol_query.que
 | `LLM_TIMEOUT_SECONDS` | `600` | Request timeout for LLM calls (local CPU inference can be slow) |
 | `LLM_EXTRA_BODY` | *(empty)* | JSON object merged into every completion request for server/model-specific fields, e.g. `{"think": false}` to disable reasoning on thinking models |
 | `SOURCE_LOAD_RESULT` | *(unset)* | Path to the `sources.jsonl` from an ingestion run, loaded at API startup |
-| `GRAPH_RUN_DIR` | *(unset)* | Imported ingestion run containing `snapshot-identity.json` and `sources.jsonl`. Enables chat evidence and takes precedence over `SOURCE_LOAD_RESULT`. |
+| `GRAPH_RUN_DIR` | *(unset)* | Imported ingestion run containing `snapshot-identity.json` and `sources.jsonl`. Enables chat evidence and takes precedence over `SOURCE_LOAD_RESULT`. An empty or missing folder means no run is published yet; UI ingestion publishes there. |
 
 For the API started from source, set model variables in the current terminal.
 Use the root `.env` file for the development Compose stack. To test against
@@ -116,6 +116,15 @@ integration. It shares `backend/.venv`, `pyproject.toml`, and `uv.lock` with the
 After `uv sync --locked`, run it from that directory with `uv run --project .. ingest`.
 Follow the [complete setup guide](code-ingestion-pipeline/README.md) for configuration
 and canonical output details.
+
+In the containerized tester and the development Compose stack, the API also
+exposes `GET /api/ingestion/stages`, `POST /api/ingestion`, and
+`GET /api/ingestion` for the Query Terminal's stage selector and background-job
+polling. Compose configures the reference source, writable checkout/output
+volumes, and SSH-agent socket; see the root
+[tester setup guide](../SETUP.md#full-tester-run) and the
+[container guide](../Documentation/containers.md#ingestion-from-the-ui). The
+tester's `step-06` startup preload remains separate from UI-triggered runs.
 
 ### Try a source fragment from step-06
 
