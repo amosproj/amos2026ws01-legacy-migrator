@@ -2,10 +2,26 @@
 # By default the backend starts with the built-in mock provider — no model
 # endpoint needed. To use a real LLM (Ollama or any OpenAI-compatible endpoint),
 # set LLM_BASE_URL and LLM_NAME in .env (see .env.example).
+# UI ingestion needs a forwarded SSH agent; see Documentation/containers.md.
 services:
+  volume-init:
+    build: ./backend
+    image: ghcr.io/amosproj/amos2026ws01-legacy-migrator-backend:latest
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - chown -R "${SUNSETTRACKER_UID:-10001}:${SUNSETTRACKER_GID:-10001}" /reference-workspace /graph-run
+    volumes:
+      - graph-run:/graph-run
+      - reference-checkout:/reference-workspace
+
   backend:
     build: ./backend
     image: ghcr.io/amosproj/amos2026ws01-legacy-migrator-backend:latest
+    user: "0:0"
+    entrypoint: [python, -m, app.container_entrypoint]
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000"]
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     extra_hosts:
@@ -19,10 +35,27 @@ services:
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-600}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      GRAPH_RUN_DIR: /graph-run/current
+      INGESTION_SOURCE: ssh://git@github.com/legacy-modernization-example/legacy-example-stages
+      INGESTION_WORKSPACE: /reference-workspace
+      INGESTION_OUTPUT_DIR: /graph-run/ingestion
+      SSH_AUTH_SOCK: /run/reference-ssh-agent
+      GIT_SSH_COMMAND: >-
+        ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes
+        -o UserKnownHostsFile=/app/code-ingestion-pipeline/config/github_known_hosts
+      SUNSETTRACKER_UID: "${SUNSETTRACKER_UID:-10001}"
+      SUNSETTRACKER_GID: "${SUNSETTRACKER_GID:-10001}"
       # Saved ingestion runs for POST /api/comparison, laid out as <stage>/<run>/.
       # Interim until the comparison reads from Neo4j (#159).
       COMPARISON_RUNS_DIR: /app/compare
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
     volumes:
+      - graph-run:/graph-run
+      - reference-checkout:/reference-workspace
+      # /dev/null keeps the stack startable without an agent; the stage list then names the gap.
+      - "${SUNSETTRACKER_SSH_AUTH_SOCK:-/dev/null}:/run/reference-ssh-agent:ro"
       - ${COMPARISON_RUNS_HOST_DIR:-./backend/comparison-runs}:/app/compare:ro
     restart: unless-stopped
 
@@ -48,3 +81,5 @@ services:
 
 volumes:
   neo4j-data:
+  graph-run:
+  reference-checkout:

@@ -7,6 +7,10 @@ import * as api from '../../services/api';
 import { getComparisonById } from '../../services/comparisons';
 import { ChatInterface } from './ChatInterface';
 
+vi.mock('./IngestionControls', () => ({
+  IngestionControls: () => null,
+}));
+
 function ComparisonControls() {
   const { activeView, comparison, selectComparison, selectView } = useComparison();
   return (

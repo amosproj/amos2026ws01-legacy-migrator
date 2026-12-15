@@ -69,7 +69,7 @@ Backend callers pass a reader for the selected snapshot to `app.symbol_query.que
 | `LLM_TIMEOUT_SECONDS` | `600` | Request timeout for LLM calls (local CPU inference can be slow) |
 | `LLM_EXTRA_BODY` | *(empty)* | JSON object merged into every completion request for server/model-specific fields, e.g. `{"think": false}` to disable reasoning on thinking models |
 | `SOURCE_LOAD_RESULT` | *(unset)* | Path to the `sources.jsonl` from an ingestion run, loaded at API startup |
-| `GRAPH_RUN_DIR` | *(unset)* | Imported ingestion run containing `snapshot-identity.json` and `sources.jsonl`. Enables chat evidence and takes precedence over `SOURCE_LOAD_RESULT`. |
+| `GRAPH_RUN_DIR` | *(unset)* | Directory of per-stage pointers to completed ingestion runs, or a single existing run with `snapshot-identity.json` and `sources.jsonl`. Takes precedence over `SOURCE_LOAD_RESULT`. UI ingestion publishes here after Neo4j persistence, without modifying previous run files. |
 | `COMPARISON_RUNS_DIR` | *(unset → 503)* | Folder of saved ingestion runs for `POST /api/comparison`, laid out as `<dir>/<stage>/<run>/`. Compose sets it to `/app/compare`. |
 | `COMPARISON_RUNS_HOST_DIR` | `./backend/comparison-runs` | Compose only: host folder mounted read-only at `/app/compare` in the backend container. The default folder is tracked and empty apart from its README. |
 
@@ -86,8 +86,8 @@ names the stage in `problems`. If `COMPARISON_RUNS_DIR` is unset or not an
 existing folder, it answers `503`. This folder source is interim: once the
 comparison reads from Neo4j (#159, PR #196), the variables are no longer needed.
 
-The backend container runs as UID 10001, so the saved runs must be readable by
-that user. The ingestion creates each run folder with mode `700`, so open the
+The saved runs must be readable by `SUNSETTRACKER_UID` (default `10001`). The
+ingestion creates each run folder with mode `700`, so open the
 runs up before using them in Compose, for example
 `chmod -R o+rX backend/code-ingestion-pipeline/.cache/compare` (or your
 `COMPARISON_RUNS_HOST_DIR`). Otherwise the API answers `insufficient_data` with
@@ -142,6 +142,15 @@ After `uv sync --locked`, run it from that directory with `uv run --project .. i
 and pass `context=GraphContext` to `PersistenceWriter.persist_handoff`.
 Follow the [complete setup guide](code-ingestion-pipeline/README.md) for configuration,
 API/port updates, and canonical output details.
+
+In the containerized tester and the development Compose stack, the API also
+exposes `GET /api/ingestion/stages`, `POST /api/ingestion`, and
+`GET /api/ingestion` for the Query Terminal's stage selector and background-job
+polling. Compose configures the reference source, writable checkout/output
+volumes, and SSH-agent socket; see the root
+[tester setup guide](../SETUP.md#full-tester-run) and the
+[container guide](../Documentation/containers.md#ingestion-from-the-ui). The
+tester's `step-06` startup preload remains separate from UI-triggered runs.
 
 ### Try a source fragment from step-06
 

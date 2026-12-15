@@ -1,15 +1,20 @@
 """Acceptance criterion 4: errors during loading are reported clearly."""
 
+import os
+import shlex
 import subprocess
+import sys
 
 import pytest
 import yaml
 
+from migration_assistant.adapters.outbound.git import local_git
 from migration_assistant.adapters.outbound.git.local_git import LocalGitAdapter
 from migration_assistant.adapters.outbound.git.source_loader import load_sources
 from migration_assistant.bootstrap import cli
 from migration_assistant.domain.checkout import (
     CheckoutError,
+    CheckoutTimeoutError,
     ComponentNotInStageError,
     SourceNotFoundError,
     UnknownStageError,
@@ -65,7 +70,7 @@ def test_remote_source_clone_uses_only_its_transport(reference, monkeypatch, pre
         commands.append(command)
         raise subprocess.CalledProcessError(128, command, stderr="blocked in test")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(local_git, "_run_git", fake_run)
 
     with pytest.raises(CheckoutError, match="blocked in test"):
         LocalGitAdapter().checkout(reference.config(source=url))
@@ -88,7 +93,7 @@ def test_cached_ssh_component_still_requires_remote_access(reference, monkeypatc
     source = f"{prefix}legacy-example-stages"
     component = f"{prefix}legacy-example-monolith"
     subprocess.run(["git", "remote", "set-url", "origin", source], cwd=umbrella, check=True)
-    real_run = subprocess.run
+    real_run = local_git._run_git
 
     def reject_component(command, *args, **kwargs):
         if command[-3:] == ["fetch", "--tags", "origin"]:
@@ -98,7 +103,7 @@ def test_cached_ssh_component_still_requires_remote_access(reference, monkeypatc
         assert "update" not in command
         return real_run(command, *args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", reject_component)
+    monkeypatch.setattr(local_git, "_run_git", reject_component)
     with pytest.raises(CheckoutError, match=r"legacy-example-monolith.*Repository not found"):
         LocalGitAdapter().checkout(config.model_copy(update={"source": source}))
 
@@ -111,14 +116,14 @@ def test_workspace_from_another_source_is_not_reused(reference, monkeypatch):
         commands.append(command)
         raise AssertionError("no clone or fetch may happen")
 
-    real_run = subprocess.run
+    real_run = local_git._run_git
 
     def guarded(command, *args, **kwargs):
         if "fetch" in command or "clone" in command:
             return forbidden(command)
         return real_run(command, *args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", guarded)
+    monkeypatch.setattr(local_git, "_run_git", guarded)
 
     with pytest.raises(CheckoutError, match="created from a different source"):
         LocalGitAdapter().checkout(
@@ -127,6 +132,34 @@ def test_workspace_from_another_source_is_not_reused(reference, monkeypatch):
             )
         )
     assert commands == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="checks process-group cancellation")
+def test_stalled_ssh_clone_is_stopped_and_can_be_retried(reference, monkeypatch, tmp_path):
+    ssh_stopped = tmp_path / "ssh-stopped"
+    ssh = tmp_path / "slow_ssh.py"
+    ssh.write_text(
+        "import signal, sys, time\n"
+        "from pathlib import Path\n"
+        "def stop(*args):\n"
+        "    Path(sys.argv[1]).touch()\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "time.sleep(100)\n",
+        encoding="utf-8",
+    )
+    with monkeypatch.context() as stalled:
+        stalled.setenv("GIT_SSH_VARIANT", "ssh")
+        stalled.setenv("GIT_SSH_COMMAND", shlex.join([sys.executable, str(ssh), str(ssh_stopped)]))
+        stalled.setattr(local_git, "GIT_CHECKOUT_TIMEOUT_SECONDS", 1)
+        config = reference.config(
+            source="ssh://git@github.com/legacy-modernization-example/legacy-example-stages"
+        )
+        with pytest.raises(CheckoutTimeoutError, match="Git clone timed out after 1 seconds"):
+            LocalGitAdapter().checkout(config)
+
+    assert ssh_stopped.is_file(), "the SSH child did not receive termination"
+    assert LocalGitAdapter().checkout(reference.config()).stage == "step-00"
 
 
 def test_dirty_component_in_workspace_is_refused(reference):

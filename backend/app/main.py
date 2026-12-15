@@ -32,6 +32,16 @@ from shared_contracts.records import SnapshotIdentity
 
 from .comparison_source import ComparisonSourceUnavailable, load_stage_for
 from .graph_fragments import resolve_question_fragments
+from .ingestion import (
+    IngestionAlreadyRunning,
+    IngestionError,
+    IngestionJob,
+    IngestionService,
+    StageListUnavailable,
+    UnknownStageError,
+    create_ingestion_runner,
+    create_stage_lister,
+)
 from .llm import LlmError, create_llm_provider
 from .query_service import QueryService, create_query_service
 from .repositories import list_repositories
@@ -42,6 +52,9 @@ from .schemas import (
     DiffRequest,
     DiffResponse,
     HealthResponse,
+    IngestionRequest,
+    IngestionStatusResponse,
+    StageListResponse,
 )
 from .source_fragments import (
     FragmentPosition,
@@ -50,6 +63,7 @@ from .source_fragments import (
     resolve_fragment,
 )
 from .source_loader_adapter import LoaderFragmentFetcher
+from .source_runs import load_published_source_run
 from .stage_compare import (
     StageComparison,
     StageData,
@@ -79,23 +93,38 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     provider = create_llm_provider()
     app.state.llm_provider = provider
     app.state.query_service = create_query_service(provider)
-    fetcher, identity, config_error = await run_in_threadpool(_load_source_context)
-    app.state.fragment_fetcher = fetcher
-    app.state.graph_identity = identity
-    app.state.graph_config_error = config_error
+    run_dir = _graph_run_dir()
+    app.state.graph_run_dir = run_dir
+    app.state.startup_source_context = await run_in_threadpool(
+        _load_startup_source_context, run_dir
+    )
+    app.state.ingestion_service = IngestionService(
+        runner=create_ingestion_runner(graph_run_dir=run_dir),
+        list_stages=create_stage_lister(),
+    )
     yield
     await provider.aclose()
 
 
-def _load_source_context() -> tuple[
-    LoaderFragmentFetcher | None, SnapshotIdentity | None, str | None
-]:
-    run_path = os.environ.get("GRAPH_RUN_DIR", "").strip()
+def _graph_run_dir() -> Path | None:
+    """The folder the chat reads its snapshot from; unset means no published run."""
+    value = os.environ.get("GRAPH_RUN_DIR", "").strip()
+    return Path(value) if value else None
+
+
+def _load_startup_source_context(
+    run_dir: Path | None,
+) -> tuple[LoaderFragmentFetcher | None, SnapshotIdentity | None, str | None]:
     source_path = os.environ.get("SOURCE_LOAD_RESULT", "").strip()
-    if not run_path and not source_path:
+    if run_dir is None and not source_path:
+        return None, None, None
+    # A directly configured export from before stage-based publication.
+    if run_dir is not None and not any(
+        (run_dir / name).exists() for name in ("snapshot-identity.json", "sources.jsonl")
+    ):
         return None, None, None
 
-    export = Path(run_path) / "sources.jsonl" if run_path else Path(source_path)
+    export = run_dir / "sources.jsonl" if run_dir is not None else Path(source_path)
     try:
         fetcher = LoaderFragmentFetcher.from_export(export)
     except (OSError, ValueError) as exc:
@@ -103,19 +132,35 @@ def _load_source_context() -> tuple[
         return (
             None,
             None,
-            "The configured graph run has no readable sources.jsonl." if run_path else None,
+            "The configured graph run has no readable sources.jsonl." if run_dir else None,
         )
 
-    if not run_path:
+    if run_dir is None:
         return fetcher, None, None
     try:
         identity = SnapshotIdentity.model_validate_json(
-            (Path(run_path) / "snapshot-identity.json").read_text(encoding="utf-8")
+            (run_dir / "snapshot-identity.json").read_text(encoding="utf-8")
         )
     except (OSError, ValueError) as exc:
         logger.warning("invalid graph run manifest: %s", exc)
         return fetcher, None, "The configured graph run has no valid snapshot-identity.json."
     return fetcher, identity, None
+
+
+def _source_context_for(
+    app: FastAPI, step_id: str
+) -> tuple[LoaderFragmentFetcher | None, SnapshotIdentity | None]:
+    run_dir: Path | None = app.state.graph_run_dir
+    if run_dir is not None and (published := load_published_source_run(run_dir, step_id)):
+        return published
+    fetcher, identity, config_error = app.state.startup_source_context
+    if config_error:
+        raise SourceFragmentError("invalid_graph_run", config_error)
+    if fetcher is None and run_dir is not None and next(run_dir.glob("*.run"), None) is not None:
+        raise SourceFragmentError(
+            "stage_not_loaded", f"No source export is loaded for {step_id}. Start ingestion first."
+        )
+    return fetcher, identity
 
 
 app = FastAPI(title="SunsetTracker backend query API", version=VERSION, lifespan=lifespan)
@@ -146,6 +191,62 @@ def health() -> HealthResponse:
     )
 
 
+@app.get("/api/ingestion/stages", response_model=StageListResponse)
+def ingestion_stages() -> StageListResponse:
+    """List the reference stages that can be ingested."""
+    service: IngestionService = app.state.ingestion_service
+    try:
+        return StageListResponse(stages=service.stages())
+    except StageListUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail={"code": "stage_list_unavailable", "message": str(exc)}
+        ) from exc
+
+
+@app.get("/api/ingestion", response_model=IngestionStatusResponse)
+def ingestion_status() -> IngestionStatusResponse:
+    """Return the current ingestion job state."""
+    return _ingestion_response(app.state.ingestion_service.status())
+
+
+@app.post("/api/ingestion", response_model=IngestionStatusResponse, status_code=202)
+async def start_ingestion(request: IngestionRequest) -> IngestionStatusResponse:
+    """Start ingesting one reference stage in the background."""
+    service: IngestionService = app.state.ingestion_service
+    try:
+        job = await run_in_threadpool(service.start, request.step_id)
+    except UnknownStageError as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "unknown_stage", "message": str(exc)}
+        ) from exc
+    except StageListUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail={"code": "stage_list_unavailable", "message": str(exc)}
+        ) from exc
+    except IngestionAlreadyRunning as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "ingestion_running", "message": str(exc)}
+        ) from exc
+    except IngestionError as exc:
+        raise HTTPException(
+            status_code=400, detail={"code": "ingestion_failed", "message": str(exc)}
+        ) from exc
+    return _ingestion_response(job)
+
+
+def _ingestion_response(job: IngestionJob) -> IngestionStatusResponse:
+    return IngestionStatusResponse(
+        status=job.status.value,
+        step_id=job.step_id,
+        snapshot_id=job.snapshot_id,
+        entity_count=job.entity_count,
+        relationship_count=job.relationship_count,
+        error=job.error,
+        started_at=job.started_at.isoformat() if job.started_at else None,
+        finished_at=job.finished_at.isoformat() if job.finished_at else None,
+    )
+
+
 @app.post("/api/chat")
 async def chat(request: ChatRequest) -> StreamingResponse:
     """Submit one migration-status query and receive a streamed answer.
@@ -158,14 +259,10 @@ async def chat(request: ChatRequest) -> StreamingResponse:
     async def events() -> AsyncIterator[str]:
         yield _event("sources", json.dumps(service.sources()))
         try:
-            config_error: str | None = app.state.graph_config_error
-            if config_error:
-                raise SourceFragmentError("invalid_graph_run", config_error)
-            fetcher: LoaderFragmentFetcher | None = app.state.fragment_fetcher
-            identity: SnapshotIdentity | None = app.state.graph_identity
+            step = request.step_id or "step-06"
+            fetcher, identity = await run_in_threadpool(_source_context_for, app, step)
             evidence: list[SourceFragment] = []
             if identity is not None and fetcher is not None:
-                step = request.step_id or "step-06"
                 evidence = await run_in_threadpool(
                     resolve_question_fragments, request.query, step, identity, fetcher
                 )
@@ -191,8 +288,8 @@ async def chat(request: ChatRequest) -> StreamingResponse:
 @app.post("/api/source-fragment", response_model=SourceFragment, response_model_exclude_none=True)
 def source_fragment(position: FragmentPosition) -> SourceFragment:
     """Return the pinned lines and source link for a stage and source span."""
-    fetcher: LoaderFragmentFetcher | None = getattr(app.state, "fragment_fetcher", None)
     try:
+        fetcher, _ = _source_context_for(app, position.stage)
         if fetcher is None:
             raise SourceFragmentError(
                 "fetcher_unavailable",
