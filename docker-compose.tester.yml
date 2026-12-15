@@ -72,6 +72,9 @@ services:
       LLM_EXTRA_BODY: '{"reasoning_effort":"none","think":false,"temperature":0}'
       SUNSETTRACKER_UID: "${SUNSETTRACKER_UID:-10001}"
       SUNSETTRACKER_GID: "${SUNSETTRACKER_GID:-10001}"
+      # Saved ingestion runs for POST /api/comparison, laid out as <stage>/<run>/.
+      # Interim until the comparison reads from Neo4j (#159).
+      COMPARISON_RUNS_DIR: /app/compare
     depends_on:
       neo4j:
         condition: service_healthy
@@ -84,6 +87,7 @@ services:
       - graph-run:/graph-run
       - reference-checkout:/reference-workspace
       - "${SUNSETTRACKER_SSH_AUTH_SOCK:-/run/host-services/ssh-auth.sock}:/run/reference-ssh-agent:ro"
+      - ${COMPARISON_RUNS_HOST_DIR:-./backend/comparison-runs}:/app/compare:ro
 
   frontend:
     image: "${SUNSETTRACKER_FRONTEND_IMAGE:-ghcr.io/amosproj/amos2026ws01-legacy-migrator-frontend:${SUNSETTRACKER_IMAGE_TAG:-develop}}"

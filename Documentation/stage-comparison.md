@@ -1,4 +1,4 @@
-# Stage comparison CLI
+# Stage comparison (CLI and app)
 
 Compares two persisted ingestion runs of the reference project (for example
 `step-05` against `step-06`) and reports which components, files, symbols and
@@ -24,6 +24,35 @@ A run folder must contain `snapshot-identity.json`, `sources.jsonl`,
 (and to `--md`, whose folder must exist). The exit code is `0` for a ready
 comparison and `2` for insufficient data. In Python, `compare_stages()` returns a
 typed `StageComparison` and `render_markdown()` renders it.
+
+## In the app
+
+1. Choose a migration comparison in the **Comparison** selector in the navbar.
+   Its earlier and later stage (for example `step-05` → `step-06`) are the
+   stages that get compared.
+2. Open the **Stage Comparison** tab and click **Compare stages**. The frontend
+   sends `POST /api/comparison` with both stages.
+3. The result shows a summary, then one card per component with its earlier
+   and later commit, changed files by category, and the changed files,
+   symbols and relationships with their source evidence. If the stages cannot
+   be compared, the tab shows "Insufficient data" with every problem listed.
+
+For now, the backend reads saved ingestion runs from `COMPARISON_RUNS_DIR`
+(newest run per stage). How to mount them with Docker Compose is described in
+[containers.md](containers.md#saved-runs-for-the-stage-comparison). The
+backend container runs as UID 10001, so the runs must be readable by that
+user: run `chmod -R o+rX <runs dir>` before mounting, otherwise the stage is
+reported as insufficient data (`cannot read saved run (permission denied)`).
+
+Current limits:
+
+- Relationships are only shown as **added** or **removed**. They have no
+  modified or moved status: a changed relationship appears as one removed and
+  one added.
+- Evidence (`git:<repo>@<sha>:<path>#Lx-Ly`) is shown as text and is not yet
+  linked to the source file or commit.
+- The data comes from saved runs, not from Neo4j. Reading both stages from
+  Neo4j follows with #159 (PR #196), after which the runs mount goes away.
 
 ## Matching rules
 

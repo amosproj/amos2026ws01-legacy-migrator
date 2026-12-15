@@ -204,7 +204,7 @@ class ComponentSummary(_CompareModel):
 
 
 class StageRef(_CompareModel):
-    run_dir: str
+    run_dir: str | None = None
     stage: str | None = None
     snapshot_id: str | None = None
 

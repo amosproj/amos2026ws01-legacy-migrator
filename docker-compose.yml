@@ -45,6 +45,9 @@ services:
         -o UserKnownHostsFile=/app/code-ingestion-pipeline/config/github_known_hosts
       SUNSETTRACKER_UID: "${SUNSETTRACKER_UID:-10001}"
       SUNSETTRACKER_GID: "${SUNSETTRACKER_GID:-10001}"
+      # Saved ingestion runs for POST /api/comparison, laid out as <stage>/<run>/.
+      # Interim until the comparison reads from Neo4j (#159).
+      COMPARISON_RUNS_DIR: /app/compare
     depends_on:
       volume-init:
         condition: service_completed_successfully
@@ -53,6 +56,7 @@ services:
       - reference-checkout:/reference-workspace
       # /dev/null keeps the stack startable without an agent; the stage list then names the gap.
       - "${SUNSETTRACKER_SSH_AUTH_SOCK:-/dev/null}:/run/reference-ssh-agent:ro"
+      - ${COMPARISON_RUNS_HOST_DIR:-./backend/comparison-runs}:/app/compare:ro
     restart: unless-stopped
 
   frontend:
