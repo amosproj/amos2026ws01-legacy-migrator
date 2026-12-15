@@ -10,6 +10,7 @@ import type { MigrationComparison } from '../../types/comparison';
 import { ChatMessageList } from './ChatMessageList';
 import { ChatLoadingState } from './ChatLoadingState';
 import { SuggestedQueries } from './SuggestedQueries';
+import { IngestionControls } from './IngestionControls';
 
 interface ChatThreadState {
   messages: ChatMessageType[];
@@ -268,6 +269,7 @@ export const ChatInterface: React.FC = () => {
           <span>Reset Session</span>
         </button>
       </div>
+      <IngestionControls initialStepId={comparison.target.stepId} />
 
       {/* Messages Scroll Container */}
       <div

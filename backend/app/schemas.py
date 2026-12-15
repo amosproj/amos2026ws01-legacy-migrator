@@ -63,6 +63,35 @@ class HealthResponse(BaseModel):
     model: str
 
 
+class IngestionRequest(BaseModel):
+    """Start an on-demand ingestion of one reference stage."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    step_id: Annotated[str, Field(pattern=r"^step-[a-z0-9-]+$", max_length=50)]
+
+
+class IngestionStatusResponse(BaseModel):
+    """Current ingestion job state for the frontend to poll."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    status: Literal["idle", "running", "success", "failed"]
+    step_id: str | None = None
+    snapshot_id: str | None = None
+    entity_count: int | None = None
+    relationship_count: int | None = None
+    error: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
+class StageListResponse(BaseModel):
+    """Reference stages available for ingestion."""
+
+    stages: list[str]
+
+
 class Repository(BaseModel):
     """Repository entry for the frontend repository picker.
 
