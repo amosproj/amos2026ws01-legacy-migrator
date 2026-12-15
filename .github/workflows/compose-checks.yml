@@ -73,6 +73,7 @@ jobs:
               ),
               ("tester", ("docker-compose.tester.yml",), {}, None),
               ("tester+linux", ("docker-compose.tester.yml", "docker-compose.tester.linux.yml"), {}, None),
+              ("tester+windows", ("docker-compose.tester.yml", "docker-compose.tester.windows.yml"), {}, None),
           )
 
           root_compose_files = {

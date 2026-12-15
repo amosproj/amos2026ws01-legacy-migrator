@@ -19,8 +19,13 @@ with `ssh-add` and set these variables in `.env` before
 
 | Docker | `SUNSETTRACKER_SSH_AUTH_SOCK` | `SUNSETTRACKER_UID` / `SUNSETTRACKER_GID` |
 | --- | --- | --- |
-| Docker Desktop (macOS, Windows, Linux) | `/run/host-services/ssh-auth.sock` | not needed |
+| Docker Desktop (macOS, Linux) | `/run/host-services/ssh-auth.sock` | not needed |
 | Docker Engine on Linux | value of `echo $SSH_AUTH_SOCK` | output of `id -u` / `id -g` |
+
+On Windows, use the [PowerShell tester launcher](../SETUP.md#full-tester-run)
+for SSH-based ingestion, or the local reference checkout override below for
+the development stack. Docker Desktop does not forward the Windows OpenSSH
+agent to the Linux containers used by SunsetTracker.
 
 Without an agent the stack still starts, and the stage selector reports
 “No SSH agent is forwarded to the backend”. The checkout and ingestion runs are

@@ -7,6 +7,10 @@ $sshKey = if ($env:SUNSETTRACKER_SSH_KEY) {
 } else {
     Join-Path $HOME ".ssh/id_ed25519"
 }
+if (-not (Test-Path -LiteralPath $sshKey -PathType Leaf)) {
+    throw "GitHub SSH key not found at $sshKey. Set SUNSETTRACKER_SSH_KEY to the private key file. See SETUP.md."
+}
+$sshKey = (Resolve-Path -LiteralPath $sshKey).Path
 Get-Command docker, ollama -ErrorAction Stop | Out-Null
 
 function Test-Docker {
@@ -68,9 +72,11 @@ $previous = @{
     TESTER_OLLAMA_PORT = $env:TESTER_OLLAMA_PORT
     SUNSETTRACKER_UID = $env:SUNSETTRACKER_UID
     SUNSETTRACKER_GID = $env:SUNSETTRACKER_GID
-    SUNSETTRACKER_SSH_AUTH_SOCK = $env:SUNSETTRACKER_SSH_AUTH_SOCK
 }
-$compose = @("compose", "--project-name", "sunsettracker-tester-$PID", "-f", "docker-compose.tester.yml")
+$compose = @(
+    "compose", "--project-name", "sunsettracker-tester-$PID",
+    "-f", "docker-compose.tester.yml", "-f", "docker-compose.tester.windows.yml"
+)
 $ollamaProcess = $null
 $composeStarted = $false
 Push-Location $PSScriptRoot
@@ -79,29 +85,6 @@ try {
     $env:TESTER_BACKEND_PORT = Find-AvailablePort "backend" 8000
     $env:SUNSETTRACKER_UID = if ($env:SUNSETTRACKER_UID -match '^\d+$') { $env:SUNSETTRACKER_UID } else { "1000" }
     $env:SUNSETTRACKER_GID = if ($env:SUNSETTRACKER_GID -match '^\d+$') { $env:SUNSETTRACKER_GID } else { "1000" }
-    $env:SUNSETTRACKER_SSH_AUTH_SOCK = "/run/host-services/ssh-auth.sock"
-
-    Get-Command ssh-add -ErrorAction Stop | Out-Null
-    ssh-add -l 2>$null | Out-Null
-    $hasSshIdentity = $LASTEXITCODE -eq 0
-    if ($env:SUNSETTRACKER_SSH_KEY -or -not $hasSshIdentity) {
-        $sshAgent = Get-Service ssh-agent -ErrorAction Stop
-        if ($sshAgent.Status -ne "Running") {
-            try {
-                Start-Service ssh-agent -ErrorAction Stop
-            } catch {
-                throw "Start the Windows OpenSSH Authentication Agent service, then retry. See SETUP.md."
-            }
-        }
-        if (-not (Test-Path -LiteralPath $sshKey -PathType Leaf)) {
-            throw "GitHub SSH key not found at $sshKey. Set SUNSETTRACKER_SSH_KEY or load a key into ssh-agent."
-        }
-        $sshKey = (Resolve-Path -LiteralPath $sshKey).Path
-        ssh-add $sshKey
-        if ($LASTEXITCODE -ne 0) { throw "Could not load the GitHub SSH key into ssh-agent." }
-    }
-    ssh-add -l 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "No SSH identities are loaded. Add a GitHub key with ssh-add and retry." }
 
     $reuseOllama = Test-Ollama 11434
     $ollamaPort = if ($reuseOllama) { 11434 } else { Find-AvailablePort "Ollama" 11434 }
@@ -134,7 +117,12 @@ try {
     $composeStarted = $true
     docker @compose up --no-build @pullOptions -d --wait neo4j
     if ($LASTEXITCODE -ne 0) { throw "Neo4j did not become ready." }
-    docker @compose run --rm --no-deps @pullOptions ingestion
+    docker @compose up --no-build @pullOptions -d --wait ssh-agent
+    if ($LASTEXITCODE -ne 0) {
+        docker @compose logs ssh-agent
+        throw "The tester SSH agent did not become ready. See the Compose logs above."
+    }
+    docker @compose run --rm --no-deps @pullOptions --volume "${sshKey}:/run/reference-ssh-key:ro" ingestion
     if ($LASTEXITCODE -ne 0) { throw "Reference ingestion failed. See the Compose logs above." }
     docker @compose run --rm --no-deps volume-init
     if ($LASTEXITCODE -ne 0) { throw "Could not prepare writable ingestion volumes." }

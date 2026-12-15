@@ -43,14 +43,24 @@ reference organisation if you can open the stage repository but a component fail
 
 On Linux and macOS, the launcher uses a loaded `ssh-agent` when available.
 If no identity is loaded, the Bash launcher starts an agent and runs
-`ssh-add ~/.ssh/id_ed25519`; enter the passphrase in that terminal. Set
-`SUNSETTRACKER_SSH_KEY` to load a different key. On Windows, the PowerShell
-launcher uses the Windows OpenSSH Authentication Agent; load a key with
-`ssh-add` or let the launcher start the service and load
-`$HOME/.ssh/id_ed25519`. Docker Desktop forwards the agent socket to the
-containers. Keep the key loaded while SunsetTracker is running: the backend
-uses the agent when the UI starts another ingestion. The key itself is never
-mounted into the backend or copied into the image.
+`ssh-add ~/.ssh/id_ed25519`; enter the passphrase in that terminal. Keep the key
+loaded while SunsetTracker is running so the backend can use the forwarded agent
+for UI-triggered ingestion.
+
+On Windows, Docker Desktop does not forward the Windows OpenSSH agent to the
+Linux containers used by the tester. PowerShell mounts `$HOME/.ssh/id_ed25519`
+read-only into the one-shot ingestion container. That container loads the key
+into the tester's Linux SSH agent; enter the passphrase in the launcher terminal
+if prompted. The agent stays up for UI-triggered ingestion and stops with the
+tester. The private key file is never mounted into the backend or copied into
+the image or the shared socket volume.
+
+On any platform, set `SUNSETTRACKER_SSH_KEY` to use a different key file. For
+example, in PowerShell before running the launcher:
+
+```powershell
+$env:SUNSETTRACKER_SSH_KEY = 'C:\Users\you\.ssh\id_ed25519'
+```
 
 The tester backend reads `reference-source.yaml` from the image, overrides the
 source with the umbrella repository's SSH URL, checks it out in the
@@ -69,7 +79,7 @@ short-lived root init service assigns the checkout and ingestion-run volumes
 to the current container UID/GID before the backend starts; the backend itself
 runs without root. A root-started backend entrypoint adds the numeric runtime
 UID/GID to the container account files before dropping privileges to launch
-Uvicorn; OpenSSH needs that account entry to use the forwarded agent. The
+Uvicorn; OpenSSH needs that account entry to use the agent. The
 launchers use the host UID/GID on Linux and macOS and `1000:1000` on Windows.
 
 The tester still preloads `step-06` during startup. In the app's Query Terminal,
