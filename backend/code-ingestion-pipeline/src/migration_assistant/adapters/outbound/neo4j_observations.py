@@ -259,9 +259,7 @@ def load_observation_neighbors(
         "properties(r) AS properties, type(r) AS relationship_type, "
         f"startNode(r).{obs_k} AS source_id, endNode(r).{obs_k} AS target_id",
     )
-    records = store.query_all(
-        query, routing_="r", snapshot_id=snapshot_id, observation_id=observation_id
-    )
+    records = store.query_all(query, snapshot_id=snapshot_id, observation_id=observation_id)
     entities: dict[str, EntityFact] = {}
     relationships: dict[str, RelationshipFact] = {}
     try:

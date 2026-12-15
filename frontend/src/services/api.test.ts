@@ -186,6 +186,7 @@ describe('Frontend API Service', () => {
           kind: 'method',
         },
       };
+      const fragmentOnly = { position, githubUrl: validUrl, fragment: validItem.fragment };
 
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(
         new Response(
@@ -194,10 +195,29 @@ describe('Frontend API Service', () => {
               type: 'evidence',
               text: JSON.stringify([
                 validItem,
+                validItem,
+                fragmentOnly,
+                fragmentOnly,
                 secondItem,
+                {
+                  ...validItem,
+                  position: { ...position, startColumn: -1 },
+                  symbol: { ...validItem.symbol, observationId: 'invalid-column' },
+                },
                 { ...validItem, githubUrl: validUrl.replace('github.com', 'evil.example.com') },
                 { ...validItem, position: { ...position, commitSha: 'not-a-sha' } },
                 { ...validItem, githubUrl: validUrl.replace('#L17-L17', '#L99-L99') },
+              ]),
+            }),
+            JSON.stringify({
+              type: 'evidence',
+              text: JSON.stringify([
+                {
+                  ...validItem,
+                  position: { ...position, extra: true },
+                  symbol: { ...validItem.symbol, githubUrl: 'https://example.com' },
+                },
+                fragmentOnly,
               ]),
             }),
             JSON.stringify({ type: 'content', text: 'Found it.' }),
@@ -211,7 +231,7 @@ describe('Frontend API Service', () => {
         noopCallbacks,
       );
 
-      expect(res.evidence).toEqual([validItem, secondItem]);
+      expect(res.evidence).toEqual([validItem, fragmentOnly, secondItem]);
     });
 
     it('flushes a trailing NDJSON line at EOF without a trailing newline', async () => {

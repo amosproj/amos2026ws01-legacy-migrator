@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Clock, FileCheck2, ChevronDown, ChevronUp, ChevronRight, BrainCircuit } from 'lucide-react';
 import { useComparison } from '../../context/comparisonContext';
+import { evidenceKey } from '../../services/chatEvidence';
 import { resolveEvidenceOrigin } from '../../services/comparisons';
 import type { ChatMessage as ChatMessageType, SourceEvidence } from '../../types/chat';
 import { SourceEvidenceCard } from './SourceEvidenceCard';
@@ -168,9 +169,9 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, onToggleThink
 
             {showEvidence && (
               <div className="mt-2.5 space-y-2">
-                {message.evidence.map((ev, index) => (
+                {message.evidence.map((ev) => (
                   <SourceEvidenceCard
-                    key={JSON.stringify([ev.symbol?.snapshotId, ev.symbol?.observationId ?? ev.githubUrl, index])}
+                    key={evidenceKey(ev)}
                     evidence={ev}
                     originMatch={resolveEvidenceOrigin(ev, comparison)}
                     onExplore={() => onExplore(ev)}

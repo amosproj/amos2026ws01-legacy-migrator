@@ -10,13 +10,11 @@ from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from shared_contracts.records import (
     ExternalSymbolObservationFact,
     RelationshipType,
-    SymbolObservationFact,
     SymbolQuerySymbol,
     UnresolvedSymbolObservationFact,
 )
 from shared_contracts.source_span import SourceSpan
 
-from .source_loader_adapter import LoaderFragmentFetcher
 from .symbol_query import SnapshotEntity
 
 Direction = Literal["incoming", "outgoing"]
@@ -50,6 +48,7 @@ RELATIONSHIP_LABELS: dict[str, tuple[str, str]] = {
     RelationshipType.DECLARES: ("Declares", "Declared by"),
     RelationshipType.DECLARES_MEMBER: ("Declares member", "Declared by"),
     RelationshipType.CONTAINS_TYPE: ("Contains type", "Contained in"),
+    "CONTAINS": ("Contains", "Contained in"),
     RelationshipType.CALLS: ("Calls", "Called by"),
     RelationshipType.EXTENDS: ("Extends", "Extended by"),
     RelationshipType.IMPLEMENTS: ("Implements", "Implemented by"),
@@ -70,7 +69,6 @@ class SymbolSummary(BaseModel):
     source_status: Literal["source_backed", "external", "unresolved"]
     repo_id: str | None = None
     source_span: SourceSpan | None = None
-    github_url: str | None = None
 
 
 class NeighborRelationship(BaseModel):
@@ -92,7 +90,6 @@ class ObservationNeighbors(BaseModel):
 def summarize_symbol(
     snapshot_id: str,
     observation: SnapshotEntity | SymbolQuerySymbol,
-    github_url: str | None = None,
 ) -> SymbolSummary:
     if isinstance(observation, ExternalSymbolObservationFact):
         return SymbolSummary(
@@ -111,53 +108,56 @@ def summarize_symbol(
         source_status="unresolved" if unresolved else "source_backed",
         repo_id=observation.repo_id,
         source_span=None if unresolved else observation.source_span,
-        github_url=None if unresolved else github_url,
     )
 
 
 def _relationship_label(relationship_type: str, direction: Direction) -> str:
-    labels = RELATIONSHIP_LABELS.get(relationship_type)
+    labels = RELATIONSHIP_LABELS.get(relationship_type.upper())
     if labels is not None:
         return labels[0] if direction == "outgoing" else labels[1]
     label = " ".join(relationship_type.replace("_", " ").replace("-", " ").split())
-    return f"{label.capitalize() or 'Relationship'} ({direction})"
+    return label.capitalize() or "Relationship"
 
 
 def describe_neighbors(
     result: RelationshipHandoffResult,
     observation_id: str,
-    fetcher: LoaderFragmentFetcher | None,
 ) -> ObservationNeighbors | None:
     observations = {fact.observation_id: fact for fact in result.all_entities.values()}
     selected = observations.get(observation_id)
     if selected is None:
         return None
 
-    def summary(fact: SnapshotEntity) -> SymbolSummary:
-        url = None
-        if fetcher is not None and isinstance(fact, SymbolObservationFact):
-            url = fetcher.source_url(fact.source_span)
-        return summarize_symbol(fact.snapshot_id, fact, url)
-
     grouped: dict[str, set[tuple[str, Direction]]] = defaultdict(set)
     for edge in result.all_relationships.values():
+        if edge.source_observation_id == edge.target_observation_id:
+            continue
         if edge.source_observation_id == observation_id:
             grouped[edge.target_observation_id].add((edge.relationship_type, "outgoing"))
         if edge.target_observation_id == observation_id:
             grouped[edge.source_observation_id].add((edge.relationship_type, "incoming"))
 
+    summaries = []
+    for neighbor_id in grouped:
+        if (fact := observations.get(neighbor_id)) is None:
+            raise ValueError(f"Missing observation for neighbor {neighbor_id}")
+        summaries.append(summarize_symbol(fact.snapshot_id, fact))
+    summaries.sort(key=lambda symbol: (symbol.name.casefold(), symbol.kind, symbol.observation_id))
+
     neighbors = [
         Neighbor(
-            symbol=summary(observations[neighbor_id]),
+            symbol=symbol,
             relationships=[
                 NeighborRelationship(
                     type=relationship_type,
                     direction=direction,
                     label=_relationship_label(relationship_type, direction),
                 )
-                for relationship_type, direction in sorted(grouped[neighbor_id])
+                for relationship_type, direction in sorted(grouped[symbol.observation_id])
             ],
         )
-        for neighbor_id in sorted(grouped)
+        for symbol in summaries
     ]
-    return ObservationNeighbors(symbol=summary(selected), neighbors=neighbors)
+    return ObservationNeighbors(
+        symbol=summarize_symbol(selected.snapshot_id, selected), neighbors=neighbors
+    )

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from neo4j import GraphDatabase
+from neo4j import Driver
 from neo4j.exceptions import ServiceUnavailable
 
 from app.llm import LlmError
@@ -256,7 +256,7 @@ def _stub_neighbor_read(
     results: dict[tuple[str, str], RelationshipHandoffResult],
 ) -> None:
     def load_observation_neighbors(
-        snapshot_id: str, observation_id: str
+        snapshot_id: str, observation_id: str, *, driver: Driver
     ) -> RelationshipHandoffResult:
         return results.get((snapshot_id, observation_id), _neighborhood(snapshot_id))
 
@@ -311,6 +311,8 @@ def test_graph_neighbors_group_distinct_types_and_directions(
                 ("REFERENCES", selected, external),
                 ("CALLS", selected, external),
                 ("CALLS", selected, unresolved),
+                ("contains", unresolved, selected),
+                ("CALLS", selected, selected),
             ]
         )
     ]
@@ -339,6 +341,7 @@ def test_graph_neighbors_group_distinct_types_and_directions(
         "source_backed",
     )
     assert len(body["neighbors"]) == 2
+    assert [row["symbol"]["name"] for row in body["neighbors"]] == [unresolved.name, external.name]
     rows = {row["symbol"]["observationId"]: row for row in body["neighbors"]}
     assert rows.keys() == {external.observation_id, unresolved.observation_id}
     for entity, kind, status in (
@@ -356,7 +359,7 @@ def test_graph_neighbors_group_distinct_types_and_directions(
     assert [
         (edge["type"], edge["direction"], edge["label"])
         for edge in rows[unresolved.observation_id]["relationships"]
-    ] == [("CALLS", "outgoing", "Calls")]
+    ] == [("CALLS", "outgoing", "Calls"), ("contains", "incoming", "Contained in")]
     external_edges = rows[external.observation_id]["relationships"]
     assert len(external_edges) == 3
     assert {(edge["type"], edge["direction"], edge["label"]) for edge in external_edges} == {
@@ -383,7 +386,9 @@ def test_graph_neighbors_follow_an_earlier_citation_with_a_different_chat_snapsh
         symbol.snapshot_id: _neighborhood(symbol.snapshot_id, [symbol])
         for symbol in (earlier, later)
     }
-    monkeypatch.setattr(migration_api, "load_snapshot", snapshots.__getitem__)
+    monkeypatch.setattr(
+        migration_api, "load_snapshot", lambda snapshot_id, **kwargs: snapshots[snapshot_id]
+    )
     results = {}
     expected_neighbor_ids = {}
     for symbol, neighbor_id in ((earlier, "5" * 64), (later, "6" * 64)):
@@ -479,14 +484,20 @@ def test_graph_neighbors_sanitize_graph_read_failure(
 ) -> None:
     driver_detail = "Unable to connect to Bolt at db.internal.example:7687"
 
-    def fail_connectivity(*args, **kwargs):
+    drivers = []
+
+    def fail_connectivity(driver, *args, **kwargs):
+        drivers.append(driver)
         raise ServiceUnavailable(driver_detail)
 
-    monkeypatch.setattr(GraphDatabase, "driver", fail_connectivity)
+    monkeypatch.setattr(Driver, "execute_query", fail_connectivity)
     with TestClient(app) as client:
-        response = client.get(
-            _neighbors_url(catalog_observation.snapshot_id, catalog_observation.observation_id)
-        )
+        url = _neighbors_url(catalog_observation.snapshot_id, catalog_observation.observation_id)
+        response = client.get(url)
+        assert client.get(url).status_code == 503
+
+    assert len(drivers) == 2
+    assert drivers[0] is drivers[1]
 
     assert response.status_code == 503
     detail = response.json()["detail"]
@@ -494,3 +505,31 @@ def test_graph_neighbors_sanitize_graph_read_failure(
     assert detail["message"].strip()
     assert driver_detail not in response.text
     assert "db.internal.example" not in response.text
+
+
+def test_graph_neighbors_sanitizes_a_missing_endpoint(
+    catalog_observation: SymbolObservationFact, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selected = catalog_observation
+    edge = RelationshipFact(
+        schema_version=SCHEMA_VERSION,
+        record_type="Relationship",
+        record_id="f" * 64,
+        snapshot_id=selected.snapshot_id,
+        relationship_type="CALLS",
+        source_observation_id=selected.observation_id,
+        target_observation_id="missing",
+    )
+    _stub_neighbor_read(
+        monkeypatch,
+        {
+            (selected.snapshot_id, selected.observation_id): _neighborhood(
+                selected.snapshot_id, [selected], [edge]
+            )
+        },
+    )
+    with TestClient(app) as client:
+        response = client.get(_neighbors_url(selected.snapshot_id, selected.observation_id))
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "graph_lookup_failed"

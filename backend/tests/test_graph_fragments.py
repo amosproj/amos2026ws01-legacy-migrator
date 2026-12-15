@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from neo4j import Driver
 from neo4j.exceptions import Neo4jError
 
 from app import main
@@ -262,7 +263,7 @@ def test_chat_streams_catalog_routes_and_errors_without_neo4j(
 ) -> None:
     monkeypatch.setenv("GRAPH_RUN_DIR", str(HANDOFF_DIR))
 
-    def load_snapshot(snapshot_id: str) -> RelationshipHandoffResult:
+    def load_snapshot(snapshot_id: str, *, driver: Driver) -> RelationshipHandoffResult:
         assert snapshot_id == handoff.snapshot_id
         return handoff
 
@@ -397,8 +398,11 @@ def test_chat_keeps_both_observations_with_the_same_source_span(
         relationship_count=0,
     )
     monkeypatch.setenv("GRAPH_RUN_DIR", str(HANDOFF_DIR))
-    monkeypatch.setattr(migration_api, "load_snapshot", lambda _: snapshot)
-    monkeypatch.setattr(main, "create_llm_provider", MockLlmProvider)
+    monkeypatch.setattr(migration_api, "load_snapshot", lambda _, **kwargs: snapshot)
+    provider = MockLlmProvider()
+    complete = AsyncMock(return_value="Both observations share this source.")
+    monkeypatch.setattr(provider, "complete", complete)
+    monkeypatch.setattr(main, "create_llm_provider", lambda: provider)
 
     with TestClient(main.app) as client:
         response = client.post(
@@ -417,6 +421,9 @@ def test_chat_keeps_both_observations_with_the_same_source_span(
     assert {
         (item["symbol"]["snapshotId"], item["symbol"]["observationId"]) for item in evidence
     } == {(entity.snapshot_id, entity.observation_id) for entity in observations}
+    llm_input = complete.await_args
+    assert llm_input is not None
+    assert len(json.loads(llm_input.args[0][-1]["content"])["sources"]) == 1
 
 
 @pytest.mark.skipif(

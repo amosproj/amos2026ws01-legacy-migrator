@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from neo4j import GraphDatabase
+from neo4j import Driver, GraphDatabase
 
 from migration_assistant.adapters.outbound.git.local_git import LocalGitAdapter
 from migration_assistant.adapters.outbound.git.source_loader import load_sources
@@ -37,6 +37,7 @@ __all__ = [
     "load_observation_neighbors",
     "load_snapshot",
     "load_snapshot_context",
+    "open_graph_driver",
     "persist_handoff",
 ]
 
@@ -182,9 +183,9 @@ def associate_snapshot_context(
         )
 
 
-def load_snapshot(snapshot_id: str) -> RelationshipHandoffResult:
+def load_snapshot(snapshot_id: str, *, driver: Driver | None = None) -> RelationshipHandoffResult:
     """Load entities and relationships; absent snapshots return empty dictionaries."""
-    with _persistence_writer() as writer:
+    with _persistence_writer(driver) as writer:
         entities = writer.load_entities(snapshot_id)
         relationships = writer.load_relationships(snapshot_id)
     return RelationshipHandoffResult(
@@ -196,9 +197,11 @@ def load_snapshot(snapshot_id: str) -> RelationshipHandoffResult:
     )
 
 
-def load_observation_neighbors(snapshot_id: str, observation_id: str) -> RelationshipHandoffResult:
+def load_observation_neighbors(
+    snapshot_id: str, observation_id: str, *, driver: Driver | None = None
+) -> RelationshipHandoffResult:
     """Load one observation and its direct neighbors from the requested snapshot."""
-    with _persistence_writer() as writer:
+    with _persistence_writer(driver) as writer:
         return writer.load_observation_neighbors(snapshot_id, observation_id)
 
 
@@ -208,9 +211,17 @@ def load_snapshot_context(snapshot_id: str) -> dict[str, Any]:
         return writer.load_snapshot_context(snapshot_id)
 
 
-@contextmanager
-def _persistence_writer() -> Generator[Neo4jPersistenceWriter]:
+def open_graph_driver() -> Driver:
+    """Create a driver for the configured graph without connecting until the first read."""
     uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    with GraphDatabase.driver(uri, auth=("neo4j", "change-this")) as driver:
-        driver.verify_connectivity()
+    return GraphDatabase.driver(uri, auth=("neo4j", "change-this"))
+
+
+@contextmanager
+def _persistence_writer(driver: Driver | None = None) -> Generator[Neo4jPersistenceWriter]:
+    if driver is not None:
         yield Neo4jPersistenceWriter(driver)
+    else:
+        with open_graph_driver() as owned_driver:
+            owned_driver.verify_connectivity()
+            yield Neo4jPersistenceWriter(owned_driver)

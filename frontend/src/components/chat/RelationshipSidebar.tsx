@@ -94,7 +94,7 @@ export function RelationshipSidebar({ symbol, stage, lookup, onSelect, onRetry, 
                               <span className="font-medium">{neighbor.name}</span>
                               <span className="ml-2 text-[#737373]">{neighbor.kind}</span>
                               <span className="block text-[#737373]">
-                                {relationships.map(({ label }) => label.replace(/ \((incoming|outgoing)\)$/, '')).join(' · ')}
+                                {relationships.map(({ label }) => label).join(' · ')}
                               </span>
                             </button>
                           </li>

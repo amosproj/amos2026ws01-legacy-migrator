@@ -71,6 +71,11 @@ export const SourceEvidenceCard: React.FC<SourceEvidenceCardProps> = ({
             <span className="truncate">{path}</span>
             <span className="text-[#0969da] font-mono font-semibold shrink-0">:{lines}</span>
           </button>
+          {evidence.symbol && (
+            <span className="text-[11px] font-mono text-[#525252]">
+              {evidence.symbol.name} · {evidence.symbol.kind}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

@@ -105,8 +105,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         runner=create_ingestion_runner(graph_run_dir=run_dir),
         list_stages=create_stage_lister(),
     )
-    yield
-    await provider.aclose()
+    try:
+        with migration_api.open_graph_driver() as driver:
+            app.state.neo4j_driver = driver
+            yield
+    finally:
+        await provider.aclose()
 
 
 def _graph_run_dir() -> Path | None:
@@ -267,7 +271,14 @@ async def chat(request: ChatRequest) -> StreamingResponse:
             evidence: list[SourceFragment] = []
             if identity is not None and fetcher is not None:
                 selections = await run_in_threadpool(
-                    resolve_question_evidence, request.query, step, identity, fetcher
+                    resolve_question_evidence,
+                    request.query,
+                    step,
+                    identity,
+                    fetcher,
+                    load_entities=lambda snapshot_id: migration_api.load_snapshot(
+                        snapshot_id, driver=app.state.neo4j_driver
+                    ).all_entities.values(),
                 )
                 evidence = [fragment for _, fragment in selections]
                 yield _event(
@@ -278,9 +289,9 @@ async def chat(request: ChatRequest) -> StreamingResponse:
                                 **fragment.model_dump(
                                     by_alias=True, mode="json", exclude_none=True
                                 ),
-                                "symbol": summarize_symbol(
-                                    identity.snapshot_id, symbol, fragment.github_url
-                                ).model_dump(by_alias=True, mode="json", exclude_none=True),
+                                "symbol": summarize_symbol(identity.snapshot_id, symbol).model_dump(
+                                    by_alias=True, mode="json", exclude_none=True
+                                ),
                             }
                             for symbol, fragment in selections
                         ]
@@ -302,10 +313,11 @@ async def chat(request: ChatRequest) -> StreamingResponse:
 )
 def observation_neighbors(snapshot_id: str, observation_id: str) -> ObservationNeighbors:
     """Return one observation and its direct neighbors from the requested snapshot."""
-    fetcher: LoaderFragmentFetcher | None = getattr(app.state, "fragment_fetcher", None)
     try:
-        result = migration_api.load_observation_neighbors(snapshot_id, observation_id)
-        neighbors = describe_neighbors(result, observation_id, fetcher)
+        result = migration_api.load_observation_neighbors(
+            snapshot_id, observation_id, driver=app.state.neo4j_driver
+        )
+        neighbors = describe_neighbors(result, observation_id)
     except (DriverError, Neo4jError, ValueError) as exc:
         raise HTTPException(
             status_code=503,

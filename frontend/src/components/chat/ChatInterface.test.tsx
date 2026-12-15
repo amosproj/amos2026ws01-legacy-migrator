@@ -172,6 +172,7 @@ describe('ChatInterface', () => {
         type: 'evidence',
         text: JSON.stringify([
           source,
+          source,
           { ...source, githubUrl: githubUrl.replace('#L17-L17', '#L18-L18') },
           { ...source, githubUrl: githubUrl.replace('github.com', 'github.com.example.org') },
         ]),
@@ -216,7 +217,7 @@ describe('ChatInterface', () => {
           relationships: [
             { type: 'CALLS', direction: 'outgoing', label: 'Calls' },
             { type: 'CALLS', direction: 'incoming', label: 'Called by' },
-            { type: 'RELATED_TO', direction: 'incoming', label: 'Related to (incoming)' },
+            { type: 'RELATED_TO', direction: 'incoming', label: 'Related to' },
           ],
         }],
       }))
@@ -233,6 +234,8 @@ describe('ChatInterface', () => {
 
     const links = evidenceLinks(container);
     expect(links.map((link) => link.getAttribute('href'))).toEqual([githubUrl, githubUrl]);
+    expect(links[0].parentElement?.parentElement?.textContent).toContain('CategoryResource · class');
+    expect(links[1].parentElement?.parentElement?.textContent).toContain('listCategories · method');
     const [first, second] = links.map((link) => buttonWithText(link.parentElement!, 'View Graph Node'));
 
     await act(async () => first.click());
@@ -249,6 +252,9 @@ describe('ChatInterface', () => {
     expect(sidebar.textContent).not.toContain(position.commitSha.slice(0, 8));
     expect(sidebar.querySelector('a')).toBeNull();
     expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(resource));
+    const callsAfterOpening = fetchSpy.mock.calls.length;
+    await act(async () => first.click());
+    expect(fetchSpy).toHaveBeenCalledTimes(callsAfterOpening);
 
     await act(async () => second.click());
     expect(relationshipSidebar(container)).toBe(sidebar);
@@ -285,6 +291,10 @@ describe('ChatInterface', () => {
     expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
     expect(back.disabled).toBe(true);
     expect(fetchSpy).toHaveBeenCalledTimes(requestCount);
+    clickButtonByTestId(container, 'switch-56');
+    expect(container.querySelector('aside[aria-label="View Graph Node"]')).toBeNull();
+    clickButtonByTestId(container, 'switch-15');
+    expect(container.querySelector('aside[aria-label="View Graph Node"]')).toBeNull();
     act(() => root.unmount());
   });
 
@@ -296,7 +306,8 @@ describe('ChatInterface', () => {
       .mockResolvedValueOnce(Response.json({
         detail: { code: 'graph_lookup_failed', message: "Could not read the symbol's neighbors from the graph." },
       }, { status: 503 }))
-      .mockResolvedValueOnce(Response.json({ symbol: method, neighbors: [] }));
+      .mockResolvedValueOnce(Response.json({ symbol: method, neighbors: [] }))
+      .mockResolvedValueOnce(Response.json({ symbol: resource, neighbors: [] }));
 
     const { container, root } = renderChat();
     await act(async () => enterQuery(container, 'Show the catalog relationships.'));
@@ -318,6 +329,10 @@ describe('ChatInterface', () => {
     expect(sidebar.textContent).toMatch(/no (direct )?(neighbors|relationships|connected symbols)/i);
     expect(sidebar.textContent).not.toContain('Retry');
     expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(method));
+    await act(async () => buttonWithText(sidebar, 'Back').click());
+    expect(sidebar.textContent).toContain(resource.name);
+    expect(sidebar.textContent).not.toMatch(/symbol.*not found/i);
+    expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(resource));
     act(() => root.unmount());
   });
 

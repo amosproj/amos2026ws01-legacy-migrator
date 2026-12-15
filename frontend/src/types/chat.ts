@@ -23,7 +23,6 @@ export interface SymbolSummary {
   sourceStatus: 'source_backed' | 'external' | 'unresolved';
   repoId?: string;
   sourceSpan?: SourceSpan;
-  githubUrl?: string;
 }
 
 export interface SymbolNeighbor {
