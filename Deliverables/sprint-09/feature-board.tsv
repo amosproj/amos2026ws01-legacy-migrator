@@ -1,0 +1,42 @@
+Title	URL	Assignees	Status	Estimated size	Real size	Labels	Milestone	Linked pull requests
+Parse and Persist Deployment Wiring	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/181		Product Backlog			enhancement		
+Parse and Persist Proxy and HTTP Connections	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/182		Product Backlog			enhancement		
+Parse and Persist Database Access	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/183		Product Backlog			enhancement		
+Parse and Persist Kafka Connections	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/184		Product Backlog			enhancement		
+Test Direct Access to Generated Code Graph	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/29		Product Backlog			question		
+Implement First Migration-Status Query	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/54		Product Backlog			question		
+Answer the Initial Acceptance Question Set	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/36		Product Backlog			question		
+Separate Ingestion from LLM-Based Comprehension	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/39		Product Backlog			question		
+Document the Acceptance Run	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/40		Product Backlog					
+Validate Expected System Architecture Against Actual Implementation	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/130	ppohlitze	Sprint Backlog	8		Ready for next Sprint, research		
+Research and Implentation: Track Legacy, Migrated, and Replaced Components	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/37	nudelisidle	Sprint Backlog	8		Ready for next Sprint, research		
+Research: Generate Migration-Aware arc42 Architecture Views	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/180	3liAf	Sprint Backlog	5		Ready for next Sprint, research		
+Integrate Ingestion into the Containerized App	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/158	nudelisidle	Sprint Backlog	3		Ready for next Sprint, research		
+Wire Project, Component and Snapshot Context	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/159	AdriansRubins	Sprint Backlog	5		Ready for next Sprint		
+Add Graph Link Button to Source Evidence	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/162	RafaelMcMarques	Sprint Backlog	3		good first issue, Ready for next Sprint		
+Connect the Existing Comparison to the Frontend and Neo4j	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/161	RaihanFAU	In Progress	5		Ready for next Sprint		
+Refactor SunsetTracker	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/153		Feature Archive			enhancement	Sprint 8	
+6 - Refactor: Consolidate maintained guides and retire obsolete documentation prototypes	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/164	RafaelMcMarques	Feature Archive	3	3	enhancement	Sprint 8	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/179
+Research: Handle Unsupported Migration Questions	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/35	AdriansRubins	Feature Archive	5	5	documentation, enhancement, Ready for next Sprint, research, Sprint 7	Sprint 8	
+1- Refactor: Simplify the backend graph-to-source lookup	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/156	3liAf	Feature Archive	5	5	enhancement	Sprint 8	
+7 - Refactor: Document the repository layout and apply agreed path changes	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/165	RaihanFAU	Feature Archive	2	2	enhancement	Sprint 8	
+Reasearch: Handle Unsupported Queries	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/186		Feature Archive			documentation	Sprint 8	
+4 - Refactor: Organise test discovery and verify Catalog citations against Neo4j	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/163	ppohlitze	Feature Archive	5	3	enhancement	Sprint 8	
+3 - Refactor: Align developer startup configuration	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/160	nudelisidle	Feature Archive	3	3	enhancement	Sprint 8	
+2 - Refactor: Consolidate the frontend API clients	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/157	AdriansRubins	Feature Archive	3	3	enhancement	Sprint 8	
+157 consolidate the frontend api clients	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/175	AdriansRubins	Feature Archive				Sprint 8	
+5 - Refactor: Run graph integration and Compose deployment checks in CI	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/167	ppohlitze	Feature Archive	5	3	enhancement	Sprint 8	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/177
+Repository Sync on Frontend between Tabs	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/97	ppohlitze	Feature Archive	3	3	enhancement, good first issue	Sprint 7	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/168
+Research: Refactoring	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/138	nudelisidle, ppohlitze	Feature Archive	8	8	research	Sprint 7	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/166
+Establish Migration Questions as Acceptance-Test Baseline	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/31	3liAf	Feature Archive	5	5		Sprint 7	
+Research: Compare Different Migration Stages	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/131	RafaelMcMarques, RaihanFAU	Feature Archive	5	5	documentation, enhancement, research	Sprint 7	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/152
+Clone and reuse the reference repositories in Docker for fresh ingestion	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/148	nudelisidle	Feature Archive	5	5	docker, enhancement	Sprint 7	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/154
+Derive full line ranges for functions and methods in graph entities	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/116	AdriansRubins, nudelisidle	Feature Archive	3	5	enhancement, Sprint 6	Sprint 7	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/169
+148 clone and reuse the reference repositories in docker for fresh ingestion	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/154		Feature Archive				Sprint 7	
+138 research refactoring	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/166		Feature Archive					
+Deliverable: Create User Documentation	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/109	ppohlitze	Feature Archive	3	2	documentation, enhancement	Sprint 6	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/127
+Generate Answer from Graph Result	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/26		Feature Archive			duplicate		
+Deliverable: Prepare Mid-Project Review Demonstration	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/113	Josefinafr, nudelisidle	Feature Archive	2	2	help wanted, Ready for next Sprint	Sprint 6	
+Deliverable: Create Mid-Project Release SBOM and Legal Notices	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/112	AdriansRubins, RaihanFAU	Feature Archive	3	3	documentation, Ready for next Sprint	Sprint 6	https://github.com/amosproj/amos2026ws01-legacy-migrator/pull/124
+Persist Source Evidence with Extracted Facts	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/53		Feature Archive			duplicate		
+Persist Code Knowledge in Graph	https://github.com/amosproj/amos2026ws01-legacy-migrator/issues/22	ppohlitze	Feature Archive	5		duplicate, question		
