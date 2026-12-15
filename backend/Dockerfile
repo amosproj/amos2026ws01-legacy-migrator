@@ -21,6 +21,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY app/ app/
 COPY shared_contracts/ shared_contracts/
 COPY schemas/ schemas/
+COPY code-ingestion-pipeline/config/reference-source.yaml code-ingestion-pipeline/config/reference-source.yaml
+COPY code-ingestion-pipeline/config/github_known_hosts code-ingestion-pipeline/config/github_known_hosts
 COPY code-ingestion-pipeline/src/migration_assistant/ code-ingestion-pipeline/src/migration_assistant/
 RUN uv sync --frozen --no-dev --no-editable
 

@@ -33,13 +33,13 @@ def test_source_is_identical_before_and_after_checkout_and_load(reference):
 def test_no_git_command_runs_inside_the_source_and_hooks_are_disabled(reference, monkeypatch):
     source = reference.source.resolve()
     calls = []
-    real_run = subprocess.run
+    real_popen = subprocess.Popen
 
     def spy(command, *args, **kwargs):
         calls.append((command, kwargs.get("cwd")))
-        return real_run(command, *args, **kwargs)
+        return real_popen(command, *args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(subprocess, "Popen", spy)
 
     config = reference.config()
     load_sources(config, LocalGitAdapter().checkout(config))

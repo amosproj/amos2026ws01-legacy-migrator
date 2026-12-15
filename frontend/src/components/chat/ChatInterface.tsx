@@ -12,6 +12,7 @@ import { ChatMessageList } from './ChatMessageList';
 import { ChatLoadingState } from './ChatLoadingState';
 import { RelationshipSidebar, type RelationshipLookup } from './RelationshipSidebar';
 import { SuggestedQueries } from './SuggestedQueries';
+import { IngestionControls } from './IngestionControls';
 
 interface ChatThreadState {
   messages: ChatMessageType[];
@@ -341,6 +342,7 @@ export const ChatInterface: React.FC = () => {
           <span>Reset Session</span>
         </button>
       </div>
+      <IngestionControls initialStepId={comparison.target.stepId} />
 
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
         <div

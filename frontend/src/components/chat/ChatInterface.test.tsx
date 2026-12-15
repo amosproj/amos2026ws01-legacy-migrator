@@ -58,6 +58,9 @@ function relationshipSidebar(container: HTMLElement) {
   expect(panels).toHaveLength(1);
   return panels[0];
 }
+vi.mock('./IngestionControls', () => ({
+  IngestionControls: () => null,
+}));
 
 function ComparisonControls() {
   const { activeView, comparison, selectComparison, selectView } = useComparison();

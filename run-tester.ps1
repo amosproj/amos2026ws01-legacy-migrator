@@ -8,7 +8,7 @@ $sshKey = if ($env:SUNSETTRACKER_SSH_KEY) {
     Join-Path $HOME ".ssh/id_ed25519"
 }
 if (-not (Test-Path -LiteralPath $sshKey -PathType Leaf)) {
-    throw "Set SUNSETTRACKER_SSH_KEY to the path of your GitHub SSH key. See SETUP.md."
+    throw "GitHub SSH key not found at $sshKey. Set SUNSETTRACKER_SSH_KEY to the private key file. See SETUP.md."
 }
 $sshKey = (Resolve-Path -LiteralPath $sshKey).Path
 Get-Command docker, ollama -ErrorAction Stop | Out-Null
@@ -70,14 +70,22 @@ $previous = @{
     TESTER_FRONTEND_PORT = $env:TESTER_FRONTEND_PORT
     TESTER_BACKEND_PORT = $env:TESTER_BACKEND_PORT
     TESTER_OLLAMA_PORT = $env:TESTER_OLLAMA_PORT
+    SUNSETTRACKER_UID = $env:SUNSETTRACKER_UID
+    SUNSETTRACKER_GID = $env:SUNSETTRACKER_GID
 }
-$compose = @("compose", "--project-name", "sunsettracker-tester-$PID", "-f", "docker-compose.tester.yml")
+$compose = @(
+    "compose", "--project-name", "sunsettracker-tester-$PID",
+    "-f", "docker-compose.tester.yml", "-f", "docker-compose.tester.windows.yml"
+)
 $ollamaProcess = $null
 $composeStarted = $false
 Push-Location $PSScriptRoot
 try {
     $env:TESTER_FRONTEND_PORT = Find-AvailablePort "frontend" 3000
     $env:TESTER_BACKEND_PORT = Find-AvailablePort "backend" 8000
+    $env:SUNSETTRACKER_UID = if ($env:SUNSETTRACKER_UID -match '^\d+$') { $env:SUNSETTRACKER_UID } else { "1000" }
+    $env:SUNSETTRACKER_GID = if ($env:SUNSETTRACKER_GID -match '^\d+$') { $env:SUNSETTRACKER_GID } else { "1000" }
+
     $reuseOllama = Test-Ollama 11434
     $ollamaPort = if ($reuseOllama) { 11434 } else { Find-AvailablePort "Ollama" 11434 }
     $env:TESTER_OLLAMA_PORT = $ollamaPort
@@ -109,8 +117,15 @@ try {
     $composeStarted = $true
     docker @compose up --no-build @pullOptions -d --wait neo4j
     if ($LASTEXITCODE -ne 0) { throw "Neo4j did not become ready." }
+    docker @compose up --no-build @pullOptions -d --wait ssh-agent
+    if ($LASTEXITCODE -ne 0) {
+        docker @compose logs ssh-agent
+        throw "The tester SSH agent did not become ready. See the Compose logs above."
+    }
     docker @compose run --rm --no-deps @pullOptions --volume "${sshKey}:/run/reference-ssh-key:ro" ingestion
     if ($LASTEXITCODE -ne 0) { throw "Reference ingestion failed. See the Compose logs above." }
+    docker @compose run --rm --no-deps volume-init
+    if ($LASTEXITCODE -ne 0) { throw "Could not prepare writable ingestion volumes." }
     docker @compose up --no-build @pullOptions -d --wait backend frontend
     if ($LASTEXITCODE -ne 0) {
         docker @compose logs backend frontend
