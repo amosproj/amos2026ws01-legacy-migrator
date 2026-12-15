@@ -6,7 +6,12 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.migration_status import ConfiguredRouteTarget, compare_route_targets
+from app.migration_status import compare_route_targets
+from shared_contracts.route_transitions import (
+    ConfiguredRouteTarget,
+    RouteEvidence,
+    RouteEvidenceRole,
+)
 from shared_contracts.source_span import SourceSpan
 
 ROUTE_ROOT = "/CustomerOrderServicesWeb/jaxrs"
@@ -40,6 +45,7 @@ def git(repo: Path, *args: str) -> str:
 
 @dataclass(frozen=True)
 class Evidence:
+    role: RouteEvidenceRole
     span: SourceSpan
     lines: tuple[str, ...]
 
@@ -50,13 +56,19 @@ class Evidence:
             for number, line in enumerate(self.lines, start=span.start_line)
         )
 
+    def citation(self) -> RouteEvidence:
+        return RouteEvidence(role=self.role, source_span=self.span)
 
-def evidence(repo: Path, repo_id: str, commit: str, path: str, *expected: str) -> Evidence:
+
+def evidence(
+    role: RouteEvidenceRole, repo: Path, repo_id: str, commit: str, path: str, *expected: str
+) -> Evidence:
     lines = git(repo, "show", f"{commit}:{path}").splitlines()
     normalized = [" ".join(line.split()) for line in lines]
     for start in range(len(lines) - len(expected) + 1):
         if normalized[start : start + len(expected)] == list(expected):
             return Evidence(
+                role=role,
                 span=SourceSpan(
                     repo_id=repo_id,
                     commit_sha=commit,
@@ -110,31 +122,48 @@ def verify(root: Path) -> tuple[list[str], list[ConfiguredRouteTarget]]:
         nginx = f"nginx-{config}.conf"
         wiring = [
             evidence(
+                "launch_script",
                 *root_revision,
                 f"scripts-docker/{script}",
                 "cd ${root_folder}/proxy",
                 f"docker build -f Dockerfile-{config} -t proxy-nginx .",
             ),
             evidence(
+                "launch_script",
                 *root_revision,
                 f"scripts-docker/{script}",
                 "cd ${root_folder}/" + build_dir + ("" if catalog else "/"),
                 target_build,
             ),
-            evidence(*root_revision, "stage.json", f'"{build_dir}": "{component_path}",'),
             evidence(
+                "build_mapping", *root_revision, "stage.json", f'"{build_dir}": "{component_path}",'
+            ),
+            evidence(
+                "launch_script",
                 *root_revision,
                 f"scripts-docker/{script}",
                 f"docker-compose -f docker-compose-{config}.yml up",
             ),
             evidence(
+                "compose_service",
                 *root_revision,
                 f"scripts-docker/docker-compose-{config}.yml",
                 f"{service}:",
                 f"image: {service}",
             ),
-            evidence(*proxy, f"Dockerfile-{config}", f"COPY {nginx} /etc/nginx/nginx.conf"),
-            evidence(*proxy, nginx, f"upstream {service} {{", f"server {service}:{port};"),
+            evidence(
+                "proxy_config",
+                *proxy,
+                f"Dockerfile-{config}",
+                f"COPY {nginx} /etc/nginx/nginx.conf",
+            ),
+            evidence(
+                "proxy_upstream",
+                *proxy,
+                nginx,
+                f"upstream {service} {{",
+                f"server {service}:{port};",
+            ),
         ]
         fallback = None
         if not catalog:
@@ -146,7 +175,9 @@ def verify(root: Path) -> tuple[list[str], list[ConfiguredRouteTarget]]:
             ]
             if locations != ["location / {", f"location {ROUTE_ROOT}/ {{"]:
                 raise ValueError(f"{stage}: reviewed proxy location set changed")
-            fallback = evidence(*proxy, nginx, locations[1], f"proxy_pass http://{service};")
+            fallback = evidence(
+                "proxy_route", *proxy, nginx, locations[1], f"proxy_pass http://{service};"
+            )
             wiring.append(fallback)
         proof.extend(str(item) for item in wiring)
         for resource in RESOURCES:
@@ -154,6 +185,7 @@ def verify(root: Path) -> tuple[list[str], list[ConfiguredRouteTarget]]:
             legacy_path = "src/main/java" if catalog else "CustomerOrderServicesWeb/src"
             legacy_route = f"/jaxrs/{resource}" if catalog else f"/{resource}"
             legacy_handler = evidence(
+                "route_handler",
                 *legacy,
                 f"{legacy_path}/org/pwte/example/resources/{resource}Resource.java",
                 f'@Path("{legacy_route}")',
@@ -162,9 +194,14 @@ def verify(root: Path) -> tuple[list[str], list[ConfiguredRouteTarget]]:
             route_evidence = [*wiring]
             if fallback is None:
                 location = evidence(
-                    *proxy, nginx, f"location {route} {{", f"proxy_pass http://{service};"
+                    "proxy_route",
+                    *proxy,
+                    nginx,
+                    f"location {route} {{",
+                    f"proxy_pass http://{service};",
                 )
                 handler = evidence(
+                    "route_handler",
                     *target,
                     f"src/main/java/com/ibm/catalog/{resource}Resource.java",
                     f'@Path("{route}")',
@@ -178,7 +215,7 @@ def verify(root: Path) -> tuple[list[str], list[ConfiguredRouteTarget]]:
                     route=route,
                     step_id=stage,
                     component=target[1],
-                    evidence=tuple(item.span for item in (*route_evidence, handler)),
+                    evidence=tuple(item.citation() for item in (*route_evidence, handler)),
                 )
             )
     return proof, targets

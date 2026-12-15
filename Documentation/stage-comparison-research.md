@@ -334,8 +334,14 @@ The check reads Git objects without modifying the checkout and needs no Neo4j,
 model or network access. It verifies the reviewed tags, component Git links,
 startup/Compose/proxy configuration and handler declarations, and prints each
 repository, commit, path and line. It exits nonzero if the evidence cannot be verified.
-Add `--json` for the two structured route transitions and their commit-pinned
-source spans. The [backend evaluator](../backend/app/migration_status.py) compares
+Add `--json` for the two structured route transitions. Their shape is the
+[shared route transition contract](../backend/shared_contracts/route_transitions.py),
+which is part of the [generated project schema](../backend/schemas/project-contract.schema.json).
+Each citation pairs a commit-pinned `SourceSpan` with its role: `launch_script`,
+`build_mapping`, `compose_service`, `proxy_config`, `proxy_upstream`, `proxy_route`
+or `route_handler`. Consumers such as the arc42 views (#180) can therefore reuse
+deployment or handler citations without re-deriving them from file paths.
+The [backend evaluator](../backend/app/migration_status.py) compares
 only resolved route targets, independent of how those facts were collected. It
 reports `unknown` when either stage has missing or conflicting target evidence.
 

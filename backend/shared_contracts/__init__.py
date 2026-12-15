@@ -42,6 +42,11 @@ from shared_contracts.records import (
     UnresolvedSymbolObservationRecord,
     VectorDocumentRecord,
 )
+from shared_contracts.route_transitions import (
+    ConfiguredRouteTarget,
+    RouteEvidence,
+    RouteTransition,
+)
 
 __all__ = [
     "CodeGraphContext",
@@ -51,6 +56,7 @@ __all__ = [
     "ComparisonResult",
     "ComponentContext",
     "ComponentMigrationStatus",
+    "ConfiguredRouteTarget",
     "CoupledComponent",
     "CouplingResult",
     "DecommissionCandidate",
@@ -72,6 +78,8 @@ __all__ = [
     "RelationshipFact",
     "RelationshipRecord",
     "RelationshipType",
+    "RouteEvidence",
+    "RouteTransition",
     "SnapshotIdentity",
     "SourceSpan",
     "StageContext",
