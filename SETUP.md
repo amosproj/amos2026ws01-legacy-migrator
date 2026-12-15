@@ -55,9 +55,9 @@ mounted into the backend or copied into the image.
 The tester backend reads `reference-source.yaml` from the image, overrides the
 source with the umbrella repository's SSH URL, checks it out in the
 `reference-checkout` volume, and writes pipeline outputs under
-`/graph-run/ingestion`. The active chat source export is published under
-`/graph-run/current`. These paths and the SSH socket are configured by Compose;
-they are not host-side ingestion paths.
+`/graph-run/ingestion`. The chat's stage-specific publications under
+`/graph-run/current` point to these completed runs. These paths and the SSH
+socket are configured by Compose; they are not host-side ingestion paths.
 
 With the commands in step 3, Linux containers clone the repositories,
 check the pinned component commits, run Graphify and import the graph into
@@ -75,13 +75,15 @@ launchers use the host UID/GID on Linux and macOS and `1000:1000` on Windows.
 The tester still preloads `step-06` during startup. In the app's Query Terminal,
 select an available stage and choose **Start ingestion** to run it without
 restarting SunsetTracker or using a host-side ingestion command. The UI polls
-the job and reports success only after ingestion and source-context reload
-complete. Only one ingestion runs at a time because the stages share the Git
-checkout and Graphify workspace. Until the Neo4j-backed, stage-aware chat read
-path is integrated, this selector changes the ingestion stage only; it does not
-change the active chat comparison. Current chat source lookup is Catalog-specific,
+the job and reports success only after Neo4j persistence and publication of
+the stage's matching evidence. Only one ingestion runs at a time because the
+stages share the Git checkout and Graphify workspace. The ingestion selector
+does not change the active chat comparison. Current chat source lookup is Catalog-specific,
 so a stage without Catalog symbols (such as `step-05`) cannot answer the Catalog
 suggested queries.
+
+For ingestion without GitHub access, use the [local checkout option for the
+development stack](Documentation/containers.md#use-a-local-reference-checkout-without-ssh).
 
 To repeat the containerized API workflow against the running tester, use the
 API URL printed by the launcher (and select a stage available to your account):

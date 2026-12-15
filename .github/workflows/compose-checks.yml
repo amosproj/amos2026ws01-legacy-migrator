@@ -65,6 +65,12 @@ jobs:
           COMBINATIONS: tuple[tuple[str, tuple[str, ...], dict[str, str], str | None], ...] = (
               ("dev", ("docker-compose.yml",), {}, None),
               ("dev+env-example", ("docker-compose.yml",), {}, ".env.example"),
+              (
+                  "dev+local-reference",
+                  ("docker-compose.yml", "docker-compose.local-reference.yml"),
+                  {"SUNSETTRACKER_LOCAL_REFERENCE": str(repo_root)},
+                  None,
+              ),
               ("tester", ("docker-compose.tester.yml",), {}, None),
               ("tester+linux", ("docker-compose.tester.yml", "docker-compose.tester.linux.yml"), {}, None),
           )

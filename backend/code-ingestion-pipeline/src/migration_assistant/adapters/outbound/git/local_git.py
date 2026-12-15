@@ -6,17 +6,22 @@ to the configured workspace, separate from the source repository.
 """
 
 import json
+import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlparse
 
 from migration_assistant.domain.checkout import (
     CheckoutError,
     CheckoutResult,
+    CheckoutTimeoutError,
     ComponentCheckout,
     ComponentNotInStageError,
     GitNotInstalledError,
@@ -27,6 +32,8 @@ from migration_assistant.domain.checkout import (
 from migration_assistant.domain.reference_source import ReferenceSourceConfig, is_remote_source
 
 UMBRELLA_DIR = "legacy-example-stages"
+GIT_CHECKOUT_TIMEOUT_SECONDS = 120
+logger = logging.getLogger(__name__)
 
 HTTPS_ONLY = ("-c", "protocol.allow=never", "-c", "protocol.https.allow=always")
 SSH_ONLY = ("-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always")
@@ -61,15 +68,19 @@ class LocalGitAdapter:
                     ) from error
             else:
                 workspace.mkdir(parents=True, exist_ok=True)
-                git.run(
-                    *transport,
-                    "clone",
-                    "--no-checkout",
-                    "--",
-                    url or str(source),
-                    str(umbrella),
-                    cwd=workspace,
-                )
+                # Do not mistake a partial clone for a reusable checkout on retry.
+                with tempfile.TemporaryDirectory(prefix="clone-", dir=workspace) as staging:
+                    clone = Path(staging) / UMBRELLA_DIR
+                    git.run(
+                        *transport,
+                        "clone",
+                        "--no-checkout",
+                        "--",
+                        url or str(source),
+                        str(clone),
+                        cwd=workspace,
+                    )
+                    clone.rename(umbrella)
 
             umbrella_ref = f"refs/tags/{config.stage}"
             umbrella_sha = self._resolve_stage(git, umbrella, umbrella_ref, config.stage)
@@ -103,6 +114,8 @@ class LocalGitAdapter:
     def _resolve_stage(self, git: "_Git", umbrella: Path, ref: str, stage: str) -> str:
         try:
             return git.run("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=umbrella)
+        except CheckoutTimeoutError:
+            raise
         except CheckoutError:
             raise UnknownStageError(
                 f"Unknown stage '{stage}': no tag '{stage}' in the source"
@@ -127,6 +140,8 @@ class LocalGitAdapter:
         url_key = f"submodule.{path}.url"
         try:
             declared = git.run("config", "-f", ".gitmodules", "--get", url_key, cwd=umbrella)
+        except CheckoutTimeoutError:
+            raise
         except CheckoutError:
             raise SubmoduleError(f"Submodule '{path}' is not declared in .gitmodules") from None
 
@@ -190,26 +205,59 @@ class _Git:
             "core.fsmonitor=false",
             *args,
         ]
+        command_index = 0
+        while args[command_index] == "-c":
+            command_index += 2
+        operation = args[command_index]
+        if operation == "submodule":
+            operation = f"submodule {args[command_index + 1]}"
+        started = time.monotonic()
         try:
-            completed = subprocess.run(
-                command,
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=True,
-                env=_git_env(),
-            )
+            completed = _run_git(command, cwd=cwd)
         except FileNotFoundError:
             raise GitNotInstalledError("git was not found on PATH") from None
+        except subprocess.TimeoutExpired as error:
+            raise CheckoutTimeoutError(
+                f"Git {operation} timed out after {error.timeout:g} seconds."
+            ) from None
         except subprocess.CalledProcessError as error:
             detail = (error.stderr or error.stdout or "").strip()
             raise CheckoutError(f"git {' '.join(args)} failed: {detail}") from error
+        finally:
+            logger.debug("checkout git %s took %.2fs", operation, time.monotonic() - started)
         return completed.stdout.strip()
 
 
-def _git_env() -> dict:
-    return {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+def _run_git(command: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+    grouped = os.name == "posix"
+    with subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        start_new_session=grouped,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=GIT_CHECKOUT_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            if grouped:
+                # Git can have submodule and SSH children holding the pipes open.
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+            raise
+        result = subprocess.CompletedProcess(command, process.wait(), stdout, stderr)
+        result.check_returncode()
+        return result
 
 
 def _resolve_source(value: str) -> tuple[Path | None, str | None]:

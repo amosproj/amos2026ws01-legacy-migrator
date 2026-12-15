@@ -1,5 +1,10 @@
 # Run the mid-project demo using a matching pair of prebuilt images.
 x-backend-image: &backend-image "${SUNSETTRACKER_BACKEND_IMAGE:-ghcr.io/amosproj/amos2026ws01-legacy-migrator-backend:${SUNSETTRACKER_IMAGE_TAG:-develop}}"
+x-ingestion-env: &ingestion-env
+  INGESTION_SOURCE: ssh://git@github.com/legacy-modernization-example/legacy-example-stages
+  INGESTION_WORKSPACE: /reference-workspace
+  INGESTION_OUTPUT_DIR: /graph-run/ingestion
+  SSH_AUTH_SOCK: /run/reference-ssh-agent
 
 services:
   neo4j:
@@ -20,8 +25,8 @@ services:
     user: "0:0"
     entrypoint: [python, /tester/tester_ingest.py]
     environment:
+      <<: *ingestion-env
       NEO4J_URI: bolt://neo4j:7687
-      SSH_AUTH_SOCK: /run/reference-ssh-agent
       GIT_SSH_COMMAND: >-
         ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes
         -o UserKnownHostsFile=/tester/github_known_hosts
@@ -58,12 +63,9 @@ services:
     ports:
       - "127.0.0.1:${TESTER_BACKEND_PORT:-8000}:8000"
     environment:
+      <<: *ingestion-env
       NEO4J_URI: bolt://neo4j:7687
       GRAPH_RUN_DIR: /graph-run/current
-      INGESTION_SOURCE: ssh://git@github.com/legacy-modernization-example/legacy-example-stages
-      INGESTION_WORKSPACE: /reference-workspace
-      INGESTION_OUTPUT_DIR: /graph-run/ingestion
-      SSH_AUTH_SOCK: /run/reference-ssh-agent
       GIT_SSH_COMMAND: >-
         ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes
         -o UserKnownHostsFile=/app/code-ingestion-pipeline/config/github_known_hosts

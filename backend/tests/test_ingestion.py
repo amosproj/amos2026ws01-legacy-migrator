@@ -28,11 +28,15 @@ from app.ingestion import (
 )
 from app.llm import MockLlmProvider
 from app.main import app
+from app.source_runs import load_published_source_run, publish_source_run
 from migration_assistant import api as migration_api
 from migration_assistant.adapters.outbound.relationship_handoff import (
     read_relationship_handoff,
 )
+from migration_assistant.domain.checkout import CheckoutTimeoutError
 from migration_assistant.domain.reference_source import ReferenceSourceConfig
+
+HANDOFF = Path(__file__).parent / "fixtures" / "catalog-step-06-handoff"
 
 
 def _wait_for_status(
@@ -120,35 +124,18 @@ def test_failed_run_reports_error_and_allows_retry() -> None:
     def runner(step_id: str, progress) -> IngestionOutcome:
         calls.append(step_id)
         if len(calls) == 1:
-            raise RuntimeError("Graph generation failed for component 'monolith': boom")
+            raise CheckoutTimeoutError("Git submodule update timed out after 120 seconds.")
         return _outcome(step_id)
 
     service = IngestionService(runner=runner, list_stages=lambda: ["step-06"])
     service.start("step-06")
     failed = _wait_for_status(service, IngestionStatus.FAILED)
 
-    assert failed.error == "Graph generation failed for component 'monolith': boom"
+    assert failed.error == "Git submodule update timed out after 120 seconds."
     assert failed.finished_at is not None
 
     service.start("step-06")
     assert _wait_for_status(service, IngestionStatus.SUCCESS).snapshot_id == "a" * 64
-
-
-def test_success_callback_runs_before_success_status() -> None:
-    observed: list[IngestionStatus] = []
-
-    def on_success(outcome: IngestionOutcome) -> None:
-        observed.append(service.status().status)
-
-    service = IngestionService(
-        runner=lambda step, progress: _outcome(step),
-        list_stages=lambda: ["step-06"],
-        on_success=on_success,
-    )
-    service.start("step-06")
-    _wait_for_status(service, IngestionStatus.SUCCESS)
-
-    assert observed == [IngestionStatus.RUNNING]
 
 
 def test_stage_list_is_cached_until_success() -> None:
@@ -357,34 +344,33 @@ def test_api_status_is_idle_before_any_run(client: TestClient) -> None:
     }
 
 
-def test_chat_uses_reloaded_source_context_after_success(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_chat_keeps_selected_stage_after_another_stage_is_ingested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_pipeline: list[ReferenceSourceConfig]
 ) -> None:
-    """The success callback must refresh app.state before status becomes success."""
-    fixture = Path(__file__).parent / "fixtures" / "catalog-step-06-handoff"
     run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    for name in ("snapshot-identity.json", "sources.jsonl"):
-        (run_dir / name).write_text((fixture / name).read_text(encoding="utf-8"), encoding="utf-8")
+    publish_source_run(run_dir, "step-06", HANDOFF)
     monkeypatch.setenv("GRAPH_RUN_DIR", str(run_dir))
     monkeypatch.setattr(
-        migration_api, "load_snapshot", lambda _snapshot_id: read_relationship_handoff(fixture)
+        migration_api, "load_snapshot", lambda _snapshot_id: read_relationship_handoff(HANDOFF)
     )
     monkeypatch.setattr(main, "create_llm_provider", MockLlmProvider)
 
     with TestClient(app) as test_client:
         service = IngestionService(
-            runner=lambda step, progress: _outcome(step),
-            list_stages=lambda: ["step-06"],
-            on_success=lambda outcome: main._reload_source_context(main.app),
+            runner=create_ingestion_runner(
+                config_path=_write_reference_config(tmp_path),
+                output_dir=tmp_path / "out",
+                graph_run_dir=run_dir,
+            ),
+            list_stages=lambda: ["step-05", "step-06"],
         )
         _install_service(test_client, service)
-        test_client.post("/api/ingestion", json={"stepId": "step-06"})
+        started = test_client.post("/api/ingestion", json={"stepId": "step-05"})
+        assert started.status_code == 202
         _wait_for_status(service, IngestionStatus.SUCCESS)
 
-        assert main.app.state.graph_identity is not None
-        assert main.app.state.fragment_fetcher is not None
-        assert main.app.state.graph_config_error is None
+        assert fake_pipeline[0].stage == "step-05"
+        assert load_published_source_run(run_dir, "step-05") is not None
         response = test_client.post(
             "/api/chat",
             json={
@@ -396,9 +382,18 @@ def test_chat_uses_reloaded_source_context_after_success(
             },
         )
 
-    events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
-    evidence = next(event for event in events if event["type"] == "evidence")
-    assert "ProductResource.java" in evidence["text"]
+        events = [json.loads(line) for line in response.text.splitlines()]
+        evidence = json.loads(
+            next(event["text"] for event in events if event["type"] == "evidence")
+        )
+        product = next(
+            item for item in evidence if item["position"]["path"].endswith("ProductResource.java")
+        )
+        assert product["position"]["stage"] == "step-06"
+        source = test_client.post("/api/source-fragment", json=product["position"])
+        assert source.status_code == 200
+        assert source.json()["githubUrl"] == product["githubUrl"]
+        assert source.json()["fragment"] == product["fragment"]
 
 
 def _write_reference_config(tmp_path: Path) -> Path:
@@ -423,14 +418,19 @@ def _write_reference_config(tmp_path: Path) -> Path:
 @pytest.fixture
 def fake_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[ReferenceSourceConfig]:
     """Replace the pipeline with one run folder holding the two publishable files."""
-    run = tmp_path / "runs" / "run-1"
-    run.mkdir(parents=True)
-    (run / "snapshot-identity.json").write_text("{}", encoding="utf-8")
-    (run / "sources.jsonl").write_text("", encoding="utf-8")
     calls: list[ReferenceSourceConfig] = []
 
     def fake_ingest_step(config, output, *, progress=None, **_):
         calls.append(config)
+        run = output / f"run-{len(calls)}"
+        run.mkdir(parents=True)
+        identity = (HANDOFF / "snapshot-identity.json").read_text(encoding="utf-8")
+        rows = (HANDOFF / "sources.jsonl").read_text(encoding="utf-8")
+        (run / "snapshot-identity.json").write_text(identity, encoding="utf-8")
+        (run / "sources.jsonl").write_text(
+            rows.replace('"stage":"step-06"', f'"stage":"{config.stage}"'),
+            encoding="utf-8",
+        )
         return SimpleNamespace(
             run_directory=run, snapshot_id="a" * 64, entity_count=1, relationship_count=2
         )
@@ -457,19 +457,38 @@ def test_runner_without_graph_run_dir_writes_nothing_to_working_directory(
     assert list(work.iterdir()) == []
 
 
-def test_runner_publishes_source_export_to_graph_run_dir(
-    fake_pipeline: list[ReferenceSourceConfig], tmp_path: Path
+def test_failed_publication_preserves_previous_snapshot_and_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    destination = tmp_path / "graph-run" / "current"
-    runner = create_ingestion_runner(
-        config_path=_write_reference_config(tmp_path),
-        output_dir=tmp_path / "out",
-        graph_run_dir=destination,
+    destination = tmp_path / "current"
+    publish_source_run(destination, "step-06", HANDOFF)
+    previous = load_published_source_run(destination, "step-06")
+    assert previous is not None
+
+    next_run = tmp_path / "next"
+    next_run.mkdir()
+    (next_run / "snapshot-identity.json").write_text(
+        previous[1].model_copy(update={"snapshot_id": "b" * 64}).model_dump_json(),
+        encoding="utf-8",
     )
+    with pytest.raises(FileNotFoundError, match=r"sources\.jsonl"):
+        publish_source_run(destination, "step-06", next_run)
+    (next_run / "sources.jsonl").write_bytes((HANDOFF / "sources.jsonl").read_bytes())
 
-    runner("step-06", lambda message: None)
+    def deny_publish(self, target):
+        raise PermissionError("could not replace stage pointer")
 
-    assert sorted(path.name for path in destination.iterdir()) == [
-        "snapshot-identity.json",
-        "sources.jsonl",
-    ]
+    with monkeypatch.context() as failed:
+        failed.setattr(Path, "replace", deny_publish)
+        with pytest.raises(PermissionError, match="stage pointer"):
+            publish_source_run(destination, "step-06", next_run)
+
+    recovered = load_published_source_run(destination, "step-06")
+    assert recovered is not None
+    assert recovered[1].snapshot_id == previous[1].snapshot_id
+    assert recovered[0].revisions_for_stage("step-06") == previous[0].revisions_for_stage("step-06")
+
+    publish_source_run(destination, "step-06", next_run)
+    latest = load_published_source_run(destination, "step-06")
+    assert latest is not None
+    assert latest[1].snapshot_id == "b" * 64

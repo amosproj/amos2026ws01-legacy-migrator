@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import stat
 import subprocess
 import threading
@@ -30,6 +29,8 @@ from migration_assistant.domain.reference_source import (
     ReferenceSourceConfig,
     load_config,
 )
+
+from .source_runs import publish_source_run
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,6 @@ class StageListUnavailable(IngestionError):
 
 type IngestionRunner = Callable[[str, Callable[[str], None]], IngestionOutcome]
 type StageLister = Callable[[], list[str]]
-type SuccessCallback = Callable[[IngestionOutcome], None]
 
 
 def _now() -> datetime:
@@ -108,11 +108,9 @@ class IngestionService:
         *,
         runner: IngestionRunner,
         list_stages: StageLister,
-        on_success: SuccessCallback | None = None,
     ) -> None:
         self._runner = runner
         self._list_stages = list_stages
-        self._on_success = on_success
         self._lock = threading.Lock()
         self._job = IngestionJob()
         self._stages: list[str] | None = None
@@ -151,8 +149,6 @@ class IngestionService:
             outcome = self._runner(
                 step_id, lambda message: logger.info("ingestion %s: %s", step_id, message)
             )
-            if self._on_success is not None:
-                self._on_success(outcome)
         except Exception as error:
             logger.exception("ingestion failed for %s", step_id)
             self._job = self._job.model_copy(
@@ -286,12 +282,6 @@ def _checkout_lock(workspace: Path) -> Generator[None]:
             fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
-def _publish_run(run_directory: Path, destination: Path) -> None:
-    destination.mkdir(parents=True, exist_ok=True)
-    for name in ("snapshot-identity.json", "sources.jsonl"):
-        shutil.copyfile(run_directory / name, destination / name)
-
-
 def create_ingestion_runner(
     *,
     config_path: Path | None = None,
@@ -309,8 +299,8 @@ def create_ingestion_runner(
         output = output_dir or _env_path("INGESTION_OUTPUT_DIR") or DEFAULT_OUTPUT_DIR
         with _checkout_lock(config.workspace):
             result = ingest_step(config, output, progress=progress)
-        if graph_run_dir is not None:
-            _publish_run(result.run_directory, graph_run_dir)
+            if graph_run_dir is not None:
+                publish_source_run(graph_run_dir, step_id, result.run_directory)
         return IngestionOutcome(
             step_id=step_id,
             snapshot_id=result.snapshot_id,

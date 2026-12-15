@@ -84,13 +84,15 @@ export const IngestionControls: React.FC<IngestionControlsProps> = ({ initialSte
   }, [job?.status]);
 
   const handleStart = async () => {
+    const step = selectedStep;
     setStarting(true);
     setError(null);
     setPollError(null);
     try {
-      setJob(await startIngestion(selectedStep));
+      setJob(await startIngestion(step));
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : 'Could not start ingestion.');
+      const detail = cause instanceof Error ? ` ${cause.message}` : '';
+      setError(`Could not start ingestion for ${step}.${detail}`);
     } finally {
       setStarting(false);
     }
@@ -106,7 +108,7 @@ export const IngestionControls: React.FC<IngestionControlsProps> = ({ initialSte
   };
 
   const status = statusMessage();
-  const hasError = error || pollError || job?.status === 'failed';
+  const jobFailed = job?.status === 'failed';
 
   return (
     <section
@@ -138,14 +140,15 @@ export const IngestionControls: React.FC<IngestionControlsProps> = ({ initialSte
         <RefreshCw className={`h-3 w-3 ${starting || job?.status === 'running' ? 'animate-spin' : ''}`} />
         {job?.status === 'running' ? 'Ingestion running' : starting ? 'Starting…' : 'Start ingestion'}
       </button>
+      <p className="m-0 text-xs text-[#525252]">
+        Ingestion analyzes a stage. Comparison selects the stage used by chat.
+      </p>
       {status && (
-        <p role={hasError ? 'alert' : 'status'} aria-live="polite" className={`m-0 text-xs ${hasError ? 'text-[#991b1b]' : 'text-[#525252]'}`}>
+        <p role={jobFailed ? 'alert' : 'status'} className={`m-0 text-xs ${jobFailed ? 'text-[#991b1b]' : 'text-[#525252]'}`}>
           {status}
         </p>
       )}
-      {!status && error && <p role="alert" className="m-0 text-xs text-[#991b1b]">{error}</p>}
-      {!status && !error && pollError && <p role="alert" className="m-0 text-xs text-[#991b1b]">{pollError}</p>}
-      {status && (error || pollError) && (
+      {(error || pollError) && (
         <p role="alert" className="m-0 text-xs text-[#991b1b]">{error ?? pollError}</p>
       )}
       {!loadingStages && stages.length === 0 && !error && (

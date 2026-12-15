@@ -79,21 +79,27 @@ describe('IngestionControls', () => {
     act(() => root.unmount());
   });
 
-  it('displays backend failures without hiding the stage or the error message', async () => {
+  it('reports the failed step-05 start separately from the last successful step-06 job', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       if (String(input).endsWith('/ingestion/stages')) {
-        return Promise.resolve(new Response(JSON.stringify({ stages: ['step-06'] })));
+        return Promise.resolve(new Response(JSON.stringify({ stages: ['step-05', 'step-06'] })));
       }
       if (init?.method === 'POST') {
         return Promise.resolve(new Response(JSON.stringify({
-          detail: { code: 'stage_list_unavailable', message: 'Reference source unavailable.' },
+          detail: { code: 'stage_list_unavailable', message: 'Reading the reference stage tags timed out.' },
         }), { status: 503 }));
       }
-      return Promise.resolve(statusResponse('idle'));
+      return Promise.resolve(statusResponse('success', 'step-06', 754, 1890));
     });
 
     const { container, root } = renderControls();
     await act(async () => {});
+    const select = container.querySelector('select');
+    if (!select) throw new Error('Missing ingestion stage selector');
+    act(() => {
+      select.value = 'step-05';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     const button = Array.from(container.querySelectorAll('button')).find((item) =>
       item.textContent?.includes('Start ingestion'),
     );
@@ -101,8 +107,10 @@ describe('IngestionControls', () => {
       button?.click();
     });
 
-    expect(container.textContent).toContain('Backend returned HTTP 503: Reference source unavailable.');
-    expect(container.querySelector('select[aria-label="Ingestion stage"]')).not.toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent)
+      .toContain('Could not start ingestion for step-05. Backend returned HTTP 503: Reading the reference stage tags timed out.');
+    expect(container.querySelector('[role="status"]')?.textContent)
+      .toContain('Ingestion complete for step-06:');
     act(() => root.unmount());
   });
 });
