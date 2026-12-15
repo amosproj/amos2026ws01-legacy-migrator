@@ -13,7 +13,7 @@ from migration_assistant.domain.pipeline import (
     PipelineResult,
     RelationshipHandoffResult,
 )
-from shared_contracts.records import ExternalSymbolObservationFact, RelationshipFact
+from shared_contracts.records import ExternalSymbolObservationFact, GraphContext, RelationshipFact
 
 
 @pytest.fixture
@@ -79,9 +79,15 @@ def test_persist_handoff_reads_before_connecting_and_returns_facts(
         return populated_handoff
 
     monkeypatch.setattr(api, "read_relationship_handoff", read)
+    (tmp_path / "entities.jsonl").write_text("", encoding="utf-8")
 
     assert api.persist_handoff(tmp_path) is populated_handoff
-    writer.persist_handoff.assert_called_once_with(populated_handoff)
+    writer.persist_handoff.assert_called_once()
+    assert writer.persist_handoff.call_args.args == (populated_handoff,)
+    context = writer.persist_handoff.call_args.kwargs["context"]
+    assert isinstance(context, GraphContext)
+    assert context.snapshot_id == populated_handoff.snapshot_id
+    writer.persist_context.assert_not_called()
     driver.__exit__.assert_called_once_with(None, None, None)
 
 
@@ -161,6 +167,7 @@ def test_operation_errors_propagate_and_close_connection(
         if operation == "ingest":
             api.ingest_step(reference.config(), tmp_path)
         elif operation == "persist":
+            (tmp_path / "entities.jsonl").write_text("", encoding="utf-8")
             api.persist_handoff(tmp_path)
         else:
             api.load_snapshot("snapshot")
