@@ -323,6 +323,73 @@ def test_relationship_only_change_marks_component_modified(tmp_path: Path) -> No
     assert _component(comparison, "beta").status is ChangeStatus.UNCHANGED
 
 
+def test_load_stage_reads_every_stage_data_field(tmp_path: Path) -> None:
+    # Pins what load_stage() builds, so a second data source (#161, Neo4j) can be
+    # checked against the same StageData.
+    run_dir = _later(tmp_path)
+    data = load_stage(run_dir)
+
+    assert data.run_dir == run_dir
+    assert data.stage == "step-b"
+    assert data.snapshot_id == _sha("snapshot-step-b")
+    assert data.members == {
+        "alpha": _sha("a2", 40),
+        "beta": _sha("b1", 40),
+        "delta": _sha("d1", 40),
+    }
+    assert {key: info.content_sha256 for key, info in data.files.items()} == {
+        ("alpha", "Main.java"): _sha("class Main { int x; }"),
+        ("alpha", "Util.java"): _sha("class Util {}"),
+        ("alpha", "New.java"): _sha("class New {}"),
+        ("beta", "B.java"): _sha("class B {}"),
+        ("delta", "D.java"): _sha("class D {}"),
+    }
+    assert {info.commit_sha for key, info in data.files.items() if key[0] == "alpha"} == {
+        _sha("a2", 40)
+    }
+
+    symbols = {
+        key: (info.record_type, info.kind, info.name, info.path, info.start_line)
+        for key, info in data.symbols.items()
+    }
+    assert symbols == {
+        ("alpha", "Main.java::Main"): ("SymbolObservation", "class", "Main", "Main.java", 2),
+        ("alpha", "Util.java::Util"): ("SymbolObservation", "class", "Util", "Util.java", 1),
+        ("alpha", "New.java::New"): ("SymbolObservation", "class", "New", "New.java", 1),
+        ("alpha", "Override"): ("UnresolvedSymbolObservation", "symbol", "Override", None, None),
+        ("beta", "B.java::B"): ("SymbolObservation", "class", "B", "B.java", 1),
+        ("delta", "D.java::D"): ("SymbolObservation", "class", "D", "D.java", 1),
+        (None, "java.util.List"): (
+            "ExternalSymbolObservation",
+            "external",
+            "java.util.List",
+            None,
+            None,
+        ),
+        (None, "kafka"): ("ExternalSymbolObservation", "external", "kafka", None, None),
+    }
+    # The repeated unresolved key keeps both observation IDs.
+    assert len(data.symbols[("alpha", "Override")].observation_ids) == 2
+    assert data.symbols[("alpha", "Main.java::Main")].evidence == [
+        f"git:alpha@{_sha('a2', 40)}:Main.java#L2-L2"
+    ]
+    assert data.symbols[(None, "kafka")].evidence == []
+
+    main_ = ("alpha", "Main.java::Main")
+    util = ("alpha", "Util.java::Util")
+    calls = ("CALLS", main_, util)
+    assert data.relationships == {
+        calls: 2,
+        ("CALLS", ("alpha", "New.java::New"), util): 1,
+        ("IMPORTS", main_, (None, "java.util.List")): 1,
+        ("REFERENCES", ("beta", "B.java::B"), (None, "java.util.List")): 1,
+        ("IMPORTS", ("delta", "D.java::D"), (None, "kafka")): 1,
+    }
+    assert data.relationship_evidence[calls] == ["rel:step-b:0", "rel:step-b:1"]
+    # The CALLS edge to a target that is not in entities.jsonl.
+    assert data.unmapped_relationships == 1
+
+
 def test_missing_run_folder_is_insufficient_data(tmp_path: Path) -> None:
     comparison = compare_stages(_earlier(tmp_path), tmp_path / "step-b" / "missing")
     assert comparison.state == "insufficient_data"
@@ -548,6 +615,19 @@ def test_real_step_05_to_step_06() -> None:
             "`uv run --locked --project .. ingest --stage step-06 "
             "--output-dir .cache/compare/step-06` from backend/code-ingestion-pipeline/"
         )
+
+    # Totals of the persisted runs, pinned so the Neo4j source (#161) can be checked
+    # against them: (components, files, symbols, relationships, unmapped).
+    for run_dir, expected in ((earlier, (4, 135, 669, 1685, 0)), (later, (5, 143, 750, 1890, 0))):
+        data = load_stage(run_dir)
+        totals = (
+            len(data.members),
+            len(data.files),
+            len(data.symbols),
+            data.relationships.total(),
+            data.unmapped_relationships,
+        )
+        assert totals == expected, run_dir.parent.name
 
     comparison = compare_stages(earlier, later)
 
