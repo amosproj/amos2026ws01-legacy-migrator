@@ -22,6 +22,7 @@ from migration_assistant.adapters.outbound.neo4j_observations import (
     delete_snapshot_observations,
     group_entities,
     load_entities,
+    load_observation_neighbors,
     load_relationships,
     prepare_relationships,
     write_snapshot_observations,
@@ -152,6 +153,12 @@ class Neo4jPersistenceWriter:
     def load_relationships(self, snapshot_id: str) -> dict[str, RelationshipFact]:
         """Reconstruct one snapshot's relationship facts from edges and their endpoints."""
         return load_relationships(self._store, snapshot_id)
+
+    def load_observation_neighbors(
+        self, snapshot_id: str, observation_id: str
+    ) -> RelationshipHandoffResult:
+        """Read the selected observation and its incident facts in one snapshot."""
+        return load_observation_neighbors(self._store, snapshot_id, observation_id)
 
     @staticmethod
     def _replace_snapshot(

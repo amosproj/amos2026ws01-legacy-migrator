@@ -66,7 +66,7 @@ class LlmQueryService:
                     "position": fragment.position.model_dump(by_alias=True, exclude_none=True),
                     "code": fragment.fragment,
                 }
-                for fragment in evidence
+                for fragment in {(item.position, item.fragment): item for item in evidence}.values()
             ]
             query = json.dumps({"question": query, "sources": sources}, ensure_ascii=False)
         messages = [

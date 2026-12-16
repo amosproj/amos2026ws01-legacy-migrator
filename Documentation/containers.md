@@ -9,6 +9,81 @@ From the repository root, run `docker compose up --build` for a development smok
 test with the mock LLM provider. Open <http://localhost:3000> and check
 <http://localhost:8000/api/health>. Stop this stack with `docker compose down`.
 
+### Troubleshoot stalled builds
+
+A line like `[frontend] resolving provenance for metadata file` can be the
+last output from a finished frontend build while Compose waits for the backend.
+An exported image and a running container are separate. Check both from the
+repository root.
+
+```bash
+docker buildx history ls --local
+docker buildx history logs BUILD_ID
+docker compose ps -a
+docker compose images
+```
+
+Replace `BUILD_ID` with the affected service's build ID. To retry with readable
+logs, let the original build finish or cancel it with Ctrl+C, then build each
+service separately so you can see which step is waiting. Run only the command
+for the service you need to rebuild. [Docker build logs](https://docs.docker.com/reference/cli/docker/buildx/history/logs/)
+
+```bash
+docker compose --progress=plain build backend
+docker compose --progress=plain build frontend
+```
+
+| Last active step | What to check |
+| --- | --- |
+| `RUN uv sync` | Python dependency downloads from `pypi.org` or `files.pythonhosted.org`. |
+| `RUN npm ci` | npm dependency downloads. Look for an error URL in the build output. |
+| `load metadata for` | Access to the base image registry shown in the log. This happens before the Dockerfile's `RUN` instructions. |
+| `RUN npm run build` | Vite build output and any compilation errors. |
+| Build completed, but the browser still shows the old UI | Compare the running images with the newly built ones and check `docker compose logs --tail=50 backend frontend` for startup errors. |
+
+#### Retry dependency downloads with host networking
+
+On Docker Engine for Linux, try this when a dependency download times out in the
+build and the same URL responds from the host. During the PR #199 rebuild, the
+frontend image exported successfully. The backend timed out fetching
+`tree-sitter-julia` from `files.pythonhosted.org`. The host reached PyPI, while
+the running backend container timed out during TLS. Rebuilding the backend with
+`--network=host` completed the dependency install. The flag applies to build
+steps. [Docker build networking options](https://docs.docker.com/reference/cli/docker/buildx/build/#network)
+
+For a backend dependency timeout, build and tag the image for the development
+Compose stack.
+
+```bash
+docker build --network=host --progress=plain -t sunsettracker-backend:local ./backend &&
+  docker tag sunsettracker-backend:local ghcr.io/amosproj/amos2026ws01-legacy-migrator-backend:latest
+```
+
+If the frontend instead times out during `npm ci` and the npm registry is
+reachable from the host, use the same workaround for that image.
+
+```bash
+docker build --network=host --progress=plain -t sunsettracker-frontend:local ./frontend &&
+  docker tag sunsettracker-frontend:local ghcr.io/amosproj/amos2026ws01-legacy-migrator-frontend:latest
+```
+
+Once the local images you need are ready, recreate the app services in the
+existing development stack. This command assumes Neo4j is already running and
+the volumes have been initialized. It uses the local image tags and preserves
+the existing volumes. [Docker Compose startup options](https://docs.docker.com/reference/cli/docker/compose/up/)
+
+```bash
+docker compose up -d --no-build --pull never --no-deps backend frontend
+docker compose ps
+curl -fsS http://localhost:3000/api/health
+```
+
+Then reload the browser and check the feature you rebuilt. For PR #199, the
+frontend bundle contained **View Graph Node** and the backend listed the
+`/api/graph/snapshots/{snapshot_id}/observations/{observation_id}/neighbors` route
+in `http://localhost:8000/openapi.json`. To see the button in the UI, start a
+fresh chat that returns source evidence with graph symbol data.
+
 ### Ingestion from the UI
 
 The development stack starts without preloading a stage. By default, ingestion

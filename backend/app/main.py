@@ -27,11 +27,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from neo4j.exceptions import DriverError, Neo4jError
 
+from migration_assistant import api as migration_api
 from shared_contracts.records import SnapshotIdentity
 
 from .comparison_source import ComparisonSourceUnavailable, load_stage_for
-from .graph_fragments import resolve_question_fragments
+from .graph_fragments import resolve_question_evidence
+from .graph_neighbors import ObservationNeighbors, describe_neighbors, summarize_symbol
 from .ingestion import (
     IngestionAlreadyRunning,
     IngestionError,
@@ -102,8 +105,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         runner=create_ingestion_runner(graph_run_dir=run_dir),
         list_stages=create_stage_lister(),
     )
-    yield
-    await provider.aclose()
+    try:
+        with migration_api.open_graph_driver() as driver:
+            app.state.neo4j_driver = driver
+            yield
+    finally:
+        await provider.aclose()
 
 
 def _graph_run_dir() -> Path | None:
@@ -263,15 +270,30 @@ async def chat(request: ChatRequest) -> StreamingResponse:
             fetcher, identity = await run_in_threadpool(_source_context_for, app, step)
             evidence: list[SourceFragment] = []
             if identity is not None and fetcher is not None:
-                evidence = await run_in_threadpool(
-                    resolve_question_fragments, request.query, step, identity, fetcher
+                selections = await run_in_threadpool(
+                    resolve_question_evidence,
+                    request.query,
+                    step,
+                    identity,
+                    fetcher,
+                    load_entities=lambda snapshot_id: migration_api.load_snapshot(
+                        snapshot_id, driver=app.state.neo4j_driver
+                    ).all_entities.values(),
                 )
+                evidence = [fragment for _, fragment in selections]
                 yield _event(
                     "evidence",
                     json.dumps(
                         [
-                            fragment.model_dump(by_alias=True, mode="json", exclude_none=True)
-                            for fragment in evidence
+                            {
+                                **fragment.model_dump(
+                                    by_alias=True, mode="json", exclude_none=True
+                                ),
+                                "symbol": summarize_symbol(identity.snapshot_id, symbol).model_dump(
+                                    by_alias=True, mode="json", exclude_none=True
+                                ),
+                            }
+                            for symbol, fragment in selections
                         ]
                     ),
                 )
@@ -283,6 +305,36 @@ async def chat(request: ChatRequest) -> StreamingResponse:
             yield _event("error", str(exc))
 
     return StreamingResponse(events(), media_type="application/x-ndjson")
+
+
+@app.get(
+    "/api/graph/snapshots/{snapshot_id}/observations/{observation_id}/neighbors",
+    response_model_exclude_none=True,
+)
+def observation_neighbors(snapshot_id: str, observation_id: str) -> ObservationNeighbors:
+    """Return one observation and its direct neighbors from the requested snapshot."""
+    try:
+        result = migration_api.load_observation_neighbors(
+            snapshot_id, observation_id, driver=app.state.neo4j_driver
+        )
+        neighbors = describe_neighbors(result, observation_id)
+    except (DriverError, Neo4jError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "graph_lookup_failed",
+                "message": "Could not read the symbol's neighbors from the graph.",
+            },
+        ) from exc
+    if neighbors is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "symbol_not_found",
+                "message": "The symbol was not found in the requested graph snapshot.",
+            },
+        )
+    return neighbors
 
 
 @app.post("/api/source-fragment", response_model=SourceFragment, response_model_exclude_none=True)

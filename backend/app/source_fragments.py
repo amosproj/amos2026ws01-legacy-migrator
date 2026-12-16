@@ -44,6 +44,13 @@ class FragmentFetcher(Protocol):
     def fetch(self, position: FragmentPosition) -> SourceFile: ...
 
 
+def pinned_source_url(span: SourceSpan, public_url: str) -> str:
+    return (
+        f"{public_url.rstrip('/')}/blob/{span.commit_sha}/{quote(span.path)}"
+        f"#L{span.start_line}-L{span.end_line}"
+    )
+
+
 def extract_fragment(
     position: FragmentPosition,
     content: str,
@@ -65,8 +72,7 @@ def extract_fragment(
         fragment=fragment,
         fragment_sha256=hashlib.sha256(fragment.encode("utf-8")).hexdigest(),
         total_lines=len(lines),
-        github_url=f"{public_url.rstrip('/')}/blob/{position.commit_sha}/{quote(position.path)}"
-        f"#L{position.start_line}-L{position.end_line}",
+        github_url=pinned_source_url(position, public_url),
     )
 
 

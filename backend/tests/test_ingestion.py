@@ -351,7 +351,9 @@ def test_chat_keeps_selected_stage_after_another_stage_is_ingested(
     publish_source_run(run_dir, "step-06", HANDOFF)
     monkeypatch.setenv("GRAPH_RUN_DIR", str(run_dir))
     monkeypatch.setattr(
-        migration_api, "load_snapshot", lambda _snapshot_id: read_relationship_handoff(HANDOFF)
+        migration_api,
+        "load_snapshot",
+        lambda _snapshot_id, **kwargs: read_relationship_handoff(HANDOFF),
     )
     monkeypatch.setattr(main, "create_llm_provider", MockLlmProvider)
 
