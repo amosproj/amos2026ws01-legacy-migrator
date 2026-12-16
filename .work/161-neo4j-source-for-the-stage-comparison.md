@@ -36,8 +36,8 @@ Add tests and one end-to-end test on persisted step-05 → step-06 data (expecte
 
 ## Current state
 
-Status: steps 1–5 done (1–4 committed by developer, last 9c21615; step 5 uncommitted); waiting for developer go for step 6
-Next step: step 6, end-to-end test on real step-05 / step-06 data persisted into a disposable Neo4j: `load_stage_for()` must equal `load_stage()` field by field (except run_dir / unmapped) and the comparison must match the ticket's expected counts.
+Status: steps 1–6 done (1–5 committed by developer, last d0ac923; step 6 uncommitted); waiting for developer go for step 7
+Next step: step 7, remove remaining saved-runs wording from the API path and update docs: `app/main.py` comment, `Documentation/stage-comparison.md`, `backend/comparison-runs/README.md` (folder now only for the CLI / or remove), module docstrings.
 Blockers: none
 
 ## Plan
@@ -68,7 +68,7 @@ Steps:
 - [x] 3. Ingestion package, additive only: new module `migration_assistant/adapters/outbound/neo4j_stage_graph.py` (no existing file changed). `find_stage_snapshots` (Stage -> SELECTS_SNAPSHOT -> Snapshot + ExtractionRun run ids), `choose_snapshot` (decision A), `read_snapshot_identity_json`, `read_snapshot_files` (File nodes by `snapshot_id`, not via CodeGraph), and `load_stage_graph(driver, step_id)` running all reads in one READ_ACCESS `execute_read` transaction, reusing `load_entities` / `load_relationships` through a store that queries inside that transaction. Tests: `code-ingestion-pipeline/tests/test_neo4j_stage_graph.py` (8 unit, 4 integration).
 - [x] 4. `comparison_source.load_stage_for(stage)` reads Neo4j only: settings from NEO4J_URI (default bolt://localhost:7687) / NEO4J_USER / NEO4J_PASSWORD (no defaults), `verify_connectivity`, `load_stage_graph`, then `stage_data_from_graph` -> `build_stage_data` with `GRAPH_NAMES`. Unit tests in `tests/test_comparison_source.py` (19). `test_comparison_api.py` had to switch to the Neo4j source in this step to stay green (fake graph from the hand-made run folders; folder-only tests removed, see Decisions).
 - [x ] 5. API tests (`test_comparison_api.py`, already switched to a fake graph in step 4): add 503 when Neo4j is unreachable or refuses the login, with the generic message and no URI / user / password in the response; insufficient_data for an ambiguous stage and for invalid stored data. Done with a `FakeNeo4j` fixture (8 new test cases); 503 message for missing settings no longer names the default URI.
-- [ ] 6. End-to-end test in `tests/integration/` (skipped without `NEO4J_QUERY_TEST_URI`, like `test_catalog_handoff_chat.py`): `persist_handoff` the step-05 and step-06 runs with `stage_id`, then assert `load_stage_for()` equals `load_stage()` field by field (except run_dir) and the comparison matches the ticket's expected counts (5 components, catalog-service added).
+- [x] 6. End-to-end test `tests/integration/test_stage_comparison_neo4j.py` (skipped without `NEO4J_QUERY_TEST_URI`; refuses a non-empty database): persists the cached step-05 / step-06 runs with `Neo4jPersistenceWriter` + `build_context_from_handoff_dir` (not `api.persist_handoff`, which has the hardcoded login); `load_stage_for()` equals `load_stage()` for every StageData field except run_dir; `POST /api/comparison` from Neo4j equals `compare_stages()` on the saved runs (5 components, catalog-service added, 298 symbol changes, 296 relationship changes, 65 file changes).
 - [ ] 7. Remove or keep the saved-runs path according to decision B; update module docstring, `Documentation/stage-comparison.md`, `comparison-runs/README.md`.
 - [ ] 8. (Last step) Before it, check whether PR #197 is merged into develop; if yes, merge develop first (same Compose files). Docker/env changes only after decision C (drop `COMPARISON_RUNS_DIR` + mount, make sure backend has `NEO4J_URI`). Not done before approval.
 - [ ] 9. Full checks from `backend/`: ruff check, ruff format --check, ty, pytest; manual run of POST /api/comparison against a local Neo4j.
@@ -101,6 +101,9 @@ Open decisions for the developer:
 - 2026-12-16 – Mapping details: File rows leave out absent values so the existing "missing field" check fires; `observed_only` files are skipped (not inventory); the stage of every row is the Stage `step_id`, so the old "run holds stage X, not Y" check is gone; `run_dir` is the label `neo4j/<stage>`; relationship evidence is rebuilt from the source span by `to_record_dict` (real data: step 6).
 - 2026-12-16 – API tests removed with the saved-runs path (decision B): newest run folder (now `choose_snapshot` tests), run folder / file without read access, run filed under the wrong stage, unset / missing COMPARISON_RUNS_DIR (replaced by missing NEO4J credentials -> 503).
 - 2026-12-16 – Step 5: the 503 message for missing settings is now only "Stage comparison is not configured. Set NEO4J_USER and NEO4J_PASSWORD." – the old text named the default `bolt://localhost:7687`, which a client does not need (found by the new no-server-details assertion). API tests check that no URI, host, port, user or password reaches the response, and that connection errors are logged server-side without the password.
+- 2026-12-16 – Step 6: the ticket's "298 symbols, 296 relationships" are the comparison's change counts (symbol / relationship changes), not totals; the test asserts those plus 65 file changes and the full API body.
+- 2026-12-16 – Step 6 safety: the end-to-end test skips unless the database is empty and wipes it afterwards, so it can never delete demo data (real snapshot ids are deterministic, a targeted cleanup could hit the demo volume). Uses the documented auth of `NEO4J_QUERY_TEST_URI` servers (neo4j/change-this) as test setup only.
+- 2026-12-16 – Confirmed on real data: the stored snapshot identity names the selected snapshot (step-4 check holds), relationship and symbol evidence rebuilt by `to_record_dict` equal the saved JSONL evidence, File nodes give the same 135 / 143 files with hashes, 0 unmapped relationships.
 
 ## Validation log
 
@@ -120,6 +123,10 @@ Open decisions for the developer:
 - 2026-12-16 – backend/: `uv run ruff format tests/ app/ && uv run ruff check . && uv run ty check` – clean after step 5.
 - 2026-12-16 – backend/: `uv run pytest tests/test_comparison_api.py tests/test_comparison_source.py tests/test_stage_compare.py -q` – 80 passed (no Neo4j; fake graph). First run failed 3 tests: default URI in the 503 message (fixed in `comparison_source.py`) and the test helper taking the stage from the first file (now from the folder name).
 - 2026-12-16 – backend/: `uv run pytest -q` – 351 passed, 43 skipped (skips need NEO4J_TEST_URI / NEO4J_QUERY_TEST_URI / REFERENCE_SOURCE).
+- 2026-12-16 – Disposable Neo4j: `docker run --rm -d --name amos-neo4j-161-e2e -p 127.0.0.1:17688:7687 -e NEO4J_AUTH=neo4j/change-this neo4j:2026.10.2`; stopped and removed afterwards (`docker ps -a` shows no amos-neo4j container).
+- 2026-12-16 – backend/: `NEO4J_QUERY_TEST_URI=bolt://localhost:17688 uv run pytest tests/integration/ -q` – 7 passed (3 new on cached step-05 `20261128T122354Z-4ub8fsl1` / step-06 `20261128T122545Z-4ut4mwtx`, 4 existing catalog chat tests); passed on the first run; database had 0 nodes afterwards (cypher-shell).
+- 2026-12-16 – Guard check: created one `:Demo` node, reran the new test – 3 skipped ("must point to an empty database"), node still there.
+- 2026-12-16 – backend/: `uv run ruff format tests/ && uv run ruff check . && uv run ty check` – clean; `uv run pytest -q` – 351 passed, 46 skipped (3 new integration tests skip without NEO4J_QUERY_TEST_URI).
 
 ## Noticed, out of scope
 
