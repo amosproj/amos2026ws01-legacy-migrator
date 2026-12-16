@@ -69,9 +69,7 @@ def _connect() -> Driver:
     password = os.environ.get(NEO4J_PASSWORD_ENV, "")
     if not user or not password:
         raise ComparisonSourceUnavailable(
-            f"Stage comparison is not configured. Set {NEO4J_USER_ENV} and "
-            f"{NEO4J_PASSWORD_ENV} (and {NEO4J_URI_ENV} if Neo4j is not at "
-            f"{DEFAULT_NEO4J_URI})."
+            f"Stage comparison is not configured. Set {NEO4J_USER_ENV} and {NEO4J_PASSWORD_ENV}."
         )
     uri = os.environ.get(NEO4J_URI_ENV, "").strip() or DEFAULT_NEO4J_URI
     try:

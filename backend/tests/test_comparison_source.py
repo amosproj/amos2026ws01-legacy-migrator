@@ -68,7 +68,7 @@ def stage_graph_from_run(run_dir: Path) -> StageGraph:
     sources = [json.loads(line) for line in _lines(run_dir / "sources.jsonl")]
     identity_json = (run_dir / "snapshot-identity.json").read_text(encoding="utf-8")
     return StageGraph(
-        step_id=sources[0]["stage"],
+        step_id=run_dir.parent.name,  # RunBuilder writes <root>/<stage>/run
         snapshot_id=json.loads(identity_json)["snapshotId"],
         snapshot_identity_json=identity_json,
         files=[
