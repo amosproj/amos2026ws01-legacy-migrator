@@ -122,10 +122,10 @@ try {
         docker @compose logs ssh-agent
         throw "The tester SSH agent did not become ready. See the Compose logs above."
     }
+    docker @compose run --rm --no-deps @pullOptions volume-init
+    if ($LASTEXITCODE -ne 0) { throw "Could not prepare writable ingestion volumes." }
     docker @compose run --rm --no-deps @pullOptions --volume "${sshKey}:/run/reference-ssh-key:ro" ingestion
     if ($LASTEXITCODE -ne 0) { throw "Reference ingestion failed. See the Compose logs above." }
-    docker @compose run --rm --no-deps volume-init
-    if ($LASTEXITCODE -ne 0) { throw "Could not prepare writable ingestion volumes." }
     docker @compose up --no-build @pullOptions -d --wait backend frontend
     if ($LASTEXITCODE -ne 0) {
         docker @compose logs backend frontend

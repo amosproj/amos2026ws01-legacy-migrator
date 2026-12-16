@@ -23,17 +23,17 @@ services:
     image: *backend-image
     platform: linux/amd64
     user: "0:0"
-    entrypoint: [python, /tester/tester_ingest.py]
+    # The entrypoint prepares the runtime account before running the importer without root.
+    entrypoint: [python, -m, app.container_entrypoint]
+    command: [python, /tester/tester_ingest.py]
     environment:
       <<: *ingestion-env
       NEO4J_URI: bolt://neo4j:7687
       GIT_SSH_COMMAND: >-
         ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes
         -o UserKnownHostsFile=/tester/github_known_hosts
-      # This root importer reads a checkout that volume-init gave to the runtime UID.
-      GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: safe.directory
-      GIT_CONFIG_VALUE_0: "*"
+      SUNSETTRACKER_UID: "${SUNSETTRACKER_UID:-10001}"
+      SUNSETTRACKER_GID: "${SUNSETTRACKER_GID:-10001}"
     depends_on:
       neo4j:
         condition: service_healthy

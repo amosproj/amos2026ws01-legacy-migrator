@@ -39,7 +39,7 @@ services:
           echo 'Could not load the GitHub SSH key. Set SUNSETTRACKER_SSH_KEY to the private key file. See SETUP.md.' >&2
           exit 1
         fi
-        exec python /tester/tester_ingest.py
+        exec python -m app.container_entrypoint python /tester/tester_ingest.py
     volumes:
       - reference-ssh-agent:/run/reference-ssh-agent:ro
 
