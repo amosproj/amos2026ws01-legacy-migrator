@@ -1,6 +1,6 @@
 # Research: Architecture Validation Against Actual Implementation (#130)
 
-*Research result for ticket `#130` · 11 Dec 2026*
+*Research result for ticket `#130` · 11 Dec 2026 (updated 16 Dec 2026 after `#159` / PR `#196` merged)*
 
 This document defines how SunsetTracker validates expected architectural statements against the knowledge graph for migration stages `step-05` and `step-06`.
 It builds directly on [stage-comparison-research.md](stage-comparison-research.md) and [stage-comparison-integration-plan.md](stage-comparison-integration-plan.md) from ticket `#131`, and answers the research questions raised in `#130`.
@@ -28,7 +28,7 @@ Rafael's review comment on `#130` asks what graph information architecture valid
 Sections 2 through 5 answer that question directly:
 
 - Section 2 explains how to supply verified, compact architecture facts to the LLM without guesses or context overflow.
-- Section 3 maps all required facts onto `#159` and `#181`–`#184` and records eight concrete gaps.
+- Section 3 maps all required facts onto the merged `#159` baseline and open runtime-extractor tickets `#181`–`#184`, and records eight concrete gaps.
 - Section 4 specifies the evidence contract (`SpanEvidence` and `CoverageReceipt`) and deterministic Python safety gates.
 - Section 5 walks through the seven curated `step-06` statements in [step-06.yaml](../backend/expectations/step-06.yaml).
 
@@ -41,7 +41,7 @@ Sections 2 through 5 answer that question directly:
 
 ## 2. How to Supply Architecture Facts to the LLM
 
-The hardest technical challenge in `#130` is how to give a local LLM (Ollama) enough verified architecture facts to evaluate free-text statements reliably.
+The hardest technical challenge in `#130` is how to give an LLM (a local Ollama model or an external OpenAI-compatible endpoint such as the FAU LLM service via `LlmProvider`) enough verified architecture facts to evaluate free-text statements reliably.
 
 ### 2.1 Why Naive Paths Fail in This Codebase
 
@@ -53,12 +53,12 @@ We excluded three unsafe or insufficient paths before design selection:
 
 ### 2.2 Evaluated Approaches
 
-All three viable approaches reuse `LlmProvider.complete()` in `migrator:backend/app/llm.py:47-193` (local Ollama or `MockLlmProvider` for offline tests) and verify every citation in Python:
+All three viable approaches reuse `LlmProvider.complete()` in `migrator:backend/app/llm.py:47-193` (`OpenAiCompatibleProvider` — supporting both a local Ollama server and external OpenAI-compatible endpoints such as the FAU LLM service via `LLM_BASE_URL`, `LLM_NAME`, and `LLM_API_KEY` — or `MockLlmProvider` for offline tests) and verify every citation in Python:
 
 | Approach | Summary | Benefit | Trade-Off |
 |---|---|---|---|
 | **1. One-pass stage summary and LLM judge** | Python builds one compact summary of stage components, deployments, routes, topics, and databases, and one LLM call evaluates each statement. | Fast (1 LLM call per statement); simple to debug. | Full code-symbol lists do not fit in one prompt, so class-level statements work poorly. |
-| **2. Two-step scoped query and LLM judge (Selected)** | Step 1 selects 0–3 domains from a fixed 6-domain enum (`deployments`, `proxy_routes`, `http_clients`, `databases`, `kafka`, `code_symbols`) plus component and keyword hints (returning `domains: []` and `outOfScopeReason` when a statement falls outside all six domains). Step 2 runs safe parameterized Neo4j queries and checks coverage; unsupported domains, missing baselines, or absent domains immediately yield `Unclear`. Step 3 sends only the retrieved graph facts to the LLM judge, and Python verifies every cited `evidenceId`. | Small prompts for local Ollama; supports both runtime and code-level statements; deterministic `Unclear` when extractors are absent or statements are out of scope; maps directly to `#159` and `#181`–`#184`; stays completely independent of the UI. | Uses 2 LLM calls per statement; Step 1 can select a suboptimal domain on vague text. |
+| **2. Two-step scoped query and LLM judge (Selected)** | Step 1 selects 0–3 domains from a fixed 6-domain enum (`deployments`, `proxy_routes`, `http_clients`, `databases`, `kafka`, `code_symbols`) plus component and keyword hints (returning `domains: []` and `outOfScopeReason` when a statement falls outside all six domains). Step 2 runs safe parameterized Neo4j queries and checks coverage; unsupported domains, missing baselines, or absent domains immediately yield `Unclear`. Step 3 sends only the retrieved graph facts to the LLM judge, and Python verifies every cited `evidenceId`. | Small prompts suitable for local Ollama as well as hosted endpoints (such as the FAU LLM service); supports both runtime and code-level statements; deterministic `Unclear` when extractors are absent or statements are out of scope; builds directly on the merged `#159` context graph and maps cleanly to `#181`–`#184`; stays completely independent of the UI. | Uses 2 LLM calls per statement; Step 1 can select a suboptimal domain on vague text. |
 | **3. Multi-step agent loop with graph tools** | Give the LLM read-only graph tools and run an iterative tool-call loop. | Flexible for complex multi-step traversals. | `migrator:backend/app/llm.py:47-62` has no tool-call protocol yet; local Ollama models often loop or fail on tool calls; tests become fragile. |
 
 ### 2.3 Selected Pipeline Architecture (Approach 2)
@@ -87,23 +87,24 @@ flowchart TD
     ENR --> OUT["ValidationReport (Confirmed, Contradicted, or Unclear + verified evidence)"]
 ```
 
-## 3. Required Graph Data and Gap Analysis (`#159`, `#181`–`#184`)
+## 3. Required Graph Data and Gap Analysis (`#159` Baseline, `#181`–`#184`)
 
-Today, `migrator:backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/neo4j.py:21-228` persists only `:Observation` nodes (`SymbolObservation`, `ExternalSymbolObservation`, `UnresolvedSymbolObservation`) and code relationships (`CALLS`, `IMPORTS`, `REFERENCES`).
-The runtime extractors from [stage-comparison-integration-plan.md](stage-comparison-integration-plan.md) live in open tickets `#159` (PR `#196`) and `#181`–`#184`.
+On `develop`, `#159` (merged via PR `#196`) establishes the context-graph baseline: `Neo4jPersistenceWriter` (`migrator:backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/neo4j.py:42-174`) is a thin facade delegating to `Neo4jGraphStore` (`neo4j_store.py`), declarative models (`neo4j_models.py`), observation persistence (`neo4j_observations.py`), and context persistence (`neo4j_context.py`).
+Alongside `:Observation` nodes (`SymbolObservation`, `ExternalSymbolObservation`, `UnresolvedSymbolObservation`) and code relationships (`CALLS`, `IMPORTS`, `REFERENCES`), Neo4j now persists `Project`, `Stage`, `Snapshot`, `ExtractionRun`, `Component`, `ComponentState`, `CodeGraph`, `File`, `Commit`, and `Evidence` nodes, backed by `ExtractionCoverage` (`migrator:backend/shared_contracts/records.py:744-765`) and `GraphKey` (`migrator:backend/shared_contracts/graph_keys.py:8-88`), plus thin domain-writer stubs (`neo4j_deployment.py`, `neo4j_http.py`, `neo4j_database.py`, `neo4j_kafka.py`).
+The runtime extractors from [stage-comparison-integration-plan.md](stage-comparison-integration-plan.md) remain in open tickets `#181`–`#184`.
 
-The table below maps every architectural validation domain for `Q1`, `Q4`, and `Q5` to its planned owner and lists **eight concrete gaps** that `#159` and `#181`–`#184` must close:
+The table below maps every architectural validation domain for `Q1`, `Q4`, and `Q5` to its merged baseline or planned owner and lists **eight concrete gaps** remaining across `#130` Phase 2, `#161` (shared Neo4j stage lookup), and `#181`–`#184`:
 
 | Query Domain | Facts Needed for `#130` (`Q1`, `Q4`, `Q5`) | Planned Owner | Gap Beyond Current Implementation and Plan |
 |---|---|---|---|
-| **Stage and coverage context** | `Stage` -> `Snapshot` -> `Component` / `ComponentState` (`commitSha`), plus per-`(component, domain)` `DomainCoverageStatus` | `#159` (PR `#196`) | **Gap 1:** PR `#196` uses `CoverageStatus` (`"complete"`, `"partial"`, `"unknown"`), and `build_graph_context()` sets snapshot- and component-level `coverage_status = "partial"` whenever any `UnresolvedSymbolObservation` exists or any non-code file yields zero symbols (for example, `backend/tests/fixtures/catalog-step-06-handoff/` contains `Dockerfile`, `application.properties`, `import.sql`, and 22 `UnresolvedSymbolObservation` rows). If validation reads PR `#196`'s snapshot- or component-level `"partial"` directly, every `code_symbols` check returns `Unclear`. Validation therefore needs per-`(component, domain)` `DomainCoverageStatus` (`"complete"`, `"partial"`, `"unknown"`) with `scannedFileCount`, where `code_symbols` counts only code files handled by Graphify and stays `"complete"` when `UnresolvedSymbolObservation` rows exist. |
-| **`deployments`** | Active `StartScript` -> `Container` -> `Image` -> `Component` (`RUNS_IN`, `ACTIVE_IN_STAGE`), compose files, Dockerfiles, ports, networks | `#181` | **Gap 2:** `migrator:backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/git/local_git.py:78-174` ingests only `stage.json` `komponenten`, not umbrella files (`scripts-docker/`, `stage.json`, `STEPS.md`). Also, `migrator:backend/code-ingestion-pipeline/config/reference-source.yaml:23-35` matches only exact `Dockerfile` and omits `Dockerfile-catalog-native` and `Dockerfile.multistage`. `#181` requires both prerequisites. |
+| **Stage and coverage context** | `Stage` -> `Snapshot` -> `Component` / `ComponentState` (`commitSha`), plus per-`(component, domain)` `DomainCoverageStatus` | Merged `#159` (PR `#196`) baseline for stage/snapshot/component context; Gap 1 owned by `#130` Phase 2 (schema extension + `code_symbols`), with `#181`–`#184` populating their own domains | **Gap 1:** Merged `#159` (PR `#196`) provides `Stage`, `Snapshot`, `ComponentState`, `ExtractionCoverage`, `GraphKey`, and `Neo4jGraphStore` on `develop`, and its `CoverageStatus` (`"complete"`, `"partial"`, `"unknown"`) in `build_graph_context()` (`migrator:backend/code-ingestion-pipeline/src/migration_assistant/application/graph_context.py:496-503,717-731`) sets snapshot- and component-level `coverage_status = "partial"` whenever any `UnresolvedSymbolObservation` exists or any non-code file yields zero symbols (for example, `backend/tests/fixtures/catalog-step-06-handoff/` contains `Dockerfile`, `application.properties`, `import.sql`, and 22 `UnresolvedSymbolObservation` rows). If validation reads that aggregate `"partial"` directly, every `code_symbols` check returns `Unclear`. Rather than reworking `#159`, `#130` Phase 2 will extend `#159`'s `ExtractionCoverage` / `:ExtractionRun` with per-`(component, domain)` `DomainCoverageStatus` (`"complete"`, `"partial"`, `"unknown"`) and `scannedFileCount` (where `code_symbols` counts only Graphify-handled code files and stays `"complete"` when `UnresolvedSymbolObservation` rows exist), and `#181`–`#184` will populate their respective domains. |
+| **`deployments`** | Active `StartScript` -> `Container` -> `Image` -> `Component` (`RUNS_IN`, `ACTIVE_IN_STAGE`), compose files, Dockerfiles, ports, networks | `#181` | **Gap 2:** `migrator:backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/git/local_git.py:47-188` ingests only `stage.json` `komponenten`, not umbrella files (`scripts-docker/`, `stage.json`, `STEPS.md`). Also, `migrator:backend/code-ingestion-pipeline/config/reference-source.yaml:27-39` matches only exact `Dockerfile` and omits `Dockerfile-catalog-native` and `Dockerfile.multistage`. `#181` requires both prerequisites. |
 | **`proxy_routes`** | Active `Route` -> `ROUTES_TO` -> `Container` -> `Component`, `Endpoint` -> `HANDLED_BY` -> `SymbolObservation`, longest-prefix match | `#182` | **Gap 3:** In `step-06`, monolith `CategoryResource` (`monolith@73ab85c:src/main/java/org/pwte/example/resources/CategoryResource.java:22`) and `ProductResource` remain in code as unreachable dead code behind `nginx-catalog-native.conf`. `#182` must persist explicit `reachability: "active" \| "shadowed"` (or a `SHADOWED_BY` edge) so validation can confirm *"no longer served by the monolith"* with both proxy and monolith evidence. |
 | **`http_clients`** | Observed outbound HTTP callers (`CALLS_HTTP`) resolved to target components or routes, with independent coverage status | `#182` | **Gap 4:** `#182` covers both nginx proxy routes and outbound HTTP callers. Outbound HTTP extraction must record its own `(component, http_clients)` coverage status separately from `proxy_routes`. Otherwise, incomplete Dojo JavaScript caller extraction blocks nginx route checks (`Q4`), or unrun HTTP checks falsely confirm *"no direct HTTP calls"* (`Q5`). |
 | **`databases`** | `Component` / entity `SymbolObservation` -> `READS_WRITES` -> `Table` -> `Datastore` (`kind`, container host, database name) | `#183` | **Gap 5:** In `step-06`, `catalog-service` writes Postgres (`product`, `category`, `productcategory`) while `monolith` still reads Db2 `PRODUCT` (`monolith@73ab85c:src/main/java/org/pwte/example/service/CustomerOrderServicesImpl.java:77,185`). They do **not** share a physical table, yet they duplicate catalog tables across two datastores. `#183` must key `Table` by `(datastore, table_name)` and separate `read`, `write`, `mapping_only`, and `unused` access modes. |
 | **`kafka`** | `Topic`, broker `Container`, `PUBLISHES` and `CONSUMES` edges to `SymbolObservation` | `#184` | **Gap 6:** `catalog-service` subscribes to its own `product-price-updated` topic (`catalog-service@474422c:src/main/java/com/ibm/catalog/ProductPriceChanged.java:9`). Queries must expose producer and consumer component IDs so validation distinguishes cross-component coupling (`catalog-service` -> `monolith`) from self-consumption. |
-| **`code_symbols`** | `SymbolObservation` (`kind`, `name`, `qualifiedName`, `repoId`, `sourceSpan`) and code edges (`CALLS`, `IMPORTS`, `REFERENCES`) | Current pipeline (`neo4j.py`) | **Gap 7:** Issue `#130` mentions commit evidence. Current ingestion stores pinned `commitSha` values per component, not `Commit -[:CHANGED]-> File` nodes or review metadata. Statements that depend on Git commit history or external approvals must return `Unclear` until commit-history ingestion exists. |
-| **Transition claims (`step-05` -> `step-06`)** | Dual-stage lookup across `evaluatedBaselineStage` and `evaluatedStage` | `#159` + `#161` | **Gap 8:** Temporal statements (such as *"is no longer served by the monolith"*) require facts from both `step-05` and `step-06`. Step 2 must query both snapshots explicitly when `needsBaseline` is `true`, and return `Unclear` (`baseline_stage_unavailable`) if `step-05` is not loaded. |
+| **`code_symbols`** | `SymbolObservation` (`kind`, `name`, `qualifiedName`, `repoId`, `sourceSpan`) and code edges (`CALLS`, `IMPORTS`, `REFERENCES`) | Current pipeline (`neo4j.py` / `neo4j_observations.py`, merged `#159`) | **Gap 7:** Issue `#130` mentions commit evidence. Current ingestion stores pinned `commitSha` values per component, not `Commit -[:CHANGED]-> File` nodes or review metadata. Statements that depend on Git commit history or external approvals must return `Unclear` until commit-history ingestion exists. |
+| **Transition claims (`step-05` -> `step-06`)** | Dual-stage lookup across `evaluatedBaselineStage` and `evaluatedStage` | Merged `#159` (`Stage -[:SELECTS_SNAPSHOT]-> Snapshot`) + shared helper for `#130` Phase 2 and `#161` | **Gap 8:** Temporal statements (such as *"is no longer served by the monolith"*) require facts from both `step-05` and `step-06`. Step 2 must resolve both stages to snapshots explicitly when `needsBaseline` is `true`, and return `Unclear` (`baseline_stage_unavailable`) if `step-05` is not loaded. Because `#161` needs the exact same `stage -> snapshot` Neo4j lookup when switching stage comparison off saved JSONL runs, `#130` Phase 2 and `#161` should share one stage-to-snapshot lookup helper over `Neo4jGraphStore`. |
 
 ## 4. Evidence Contract, Coverage Gate, and Verdict Rules
 
@@ -111,22 +112,22 @@ Three explicit design decisions align `#130` with active Sprint 9 issues:
 
 ### 4.1 Graph Facts Only in Step 3 (Decision 1A)
 
-- **Alignment:** `#159` (PR `#196`), `#158`, `#161` (PR `#194`), and `#162`.
+- **Alignment:** `#159` (PR `#196`, merged), `#158` (PR `#197`, merged), `#161` (PR `#194`, merged), and `#162` (PR `#199`, merged).
 - **Rule:** Step 2 queries only structured graph facts from Neo4j and never passes raw source file bodies into Step 3's LLM prompt.
 - **Reason:** `#159` stores metadata and spans in Neo4j rather than file text, and `#158` / `#161` run inside Docker without local host paths to `sources.jsonl`. Graph-facts-only input also prevents raw Java class text (such as `ProductResource.java`) from a bypass of the `kafka` or `databases` coverage gates before `#183` and `#184` run.
 - **Display previews:** After Step 3 finishes and Python locks the verdict, `migrator:backend/app/source_fragments.py:73-79` can attach optional code previews and GitHub URLs to `SpanEvidence` items when a source store exists.
 
 ### 4.2 Typed Evidence: `SpanEvidence` and `CoverageReceipt` (Decision 2A)
 
-- **Alignment:** `#159` (PR `#196`), `#35` ([plan.md](issue-35-insufficient-data/plan.md) §4.1), and `#181`–`#184`.
-- **Rule:** Every `evidenceId` (`E1`, `E2`, ...) in Step 2's `EvidenceBundle` maps to one of two verified Python models:
-  - **`SpanEvidence` (`kind: "source_span"`):** Carries `repoId`, `commitSha`, `path`, `startLine`, `endLine`, canonical locator (`git:<repo>@<sha>:<path>#L<a>-L<b>`), and optional `graphNodeId` (for `#162`'s `View in Graph` button).
-  - **`CoverageReceipt` (`kind: "coverage_receipt"`):** Carries `snapshotId`, `stage`, `domain`, `components[]` (each `repoId` and `commitSha`), `extractor`, `coverageStatus`, `scannedFileCount`, and `matchCount`.
-- **Reason:** Pure absence claims (such as `EXP-05`: *"The monolith makes no direct HTTP calls to catalog-service"*) produce zero edges when extraction succeeds. A commit-pinned `CoverageReceipt` built from `#159`'s `:ExtractionRun`, `:Snapshot`, and `:ComponentState` coverage properties (modeled by `ExtractionCoverage`) gives verifiable provenance for `Confirmed`, whereas an incomplete or absent extractor still forces `Unclear`.
+- **Alignment:** `#159` (PR `#196`, merged), `#35` ([plan.md](issue-35-insufficient-data/plan.md) §4.1), `#162` (PR `#199`, merged), and `#181`–`#184`.
+- **Rule:** Every `evidenceId` (`E1`, `E2`, ...) in Step 2's `EvidenceBundle` maps to one of two verified Python models that **compose `#159`'s existing shared contracts directly** rather than introducing parallel span or coverage schemas in Phase 2:
+  - **`SpanEvidence` (`kind: "source_span"`):** Embeds `shared_contracts.SourceSpan` (`migrator:backend/shared_contracts/source_span.py:13-58`, providing `repoId`, `commitSha`, `path`, `startLine`, `endLine`, and optional columns) instead of redefining span fields, derives its canonical `git:<repo>@<sha>:<path>#L<a>-L<b>` locator via the existing `git:...` locator helper (`evidence_locator_for_span` in `migrator:backend/code-ingestion-pipeline/src/migration_assistant/application/graph_context.py:57-59` / `_evidence_locator` in `migrator:backend/shared_contracts/records.py:911-912`, to be consolidated into one public helper in `shared_contracts` during Phase 2), and adds optional `graphNodeId` (for `#162`'s `View in Graph` button).
+  - **`CoverageReceipt` (`kind: "coverage_receipt"`):** Builds directly on `#159`'s `shared_contracts.ExtractionCoverage` (`migrator:backend/shared_contracts/records.py:744-765`), `ComponentContext`, and `GraphKey`, queried via `Neo4jGraphStore` (`neo4j_store.py`) / `read_snapshot_context` (`neo4j_context.py`) from `:ExtractionRun`, `:Snapshot`, and `:ComponentState`. It projects `snapshotId`, `stage`, `domain`, `components[]` (each `repoId` and `commitSha`), `extractor`, per-domain `coverageStatus`, `scannedFileCount`, and `matchCount` from those canonical nodes rather than maintaining a second coverage schema.
+- **Reason:** Composing `shared_contracts.SourceSpan`, `ExtractionCoverage`, and `Neo4jGraphStore` prevents parallel span or coverage schemas from drifting between ingestion (`#159`, `#181`–`#184`) and validation (`#130` Phase 2). Pure absence claims (such as `EXP-05`: *"The monolith makes no direct HTTP calls to catalog-service"*) produce zero edges when extraction succeeds; a commit-pinned `CoverageReceipt` grounded in `#159`'s `:ExtractionRun`, `:Snapshot`, and `:ComponentState` coverage properties gives verifiable provenance for `Confirmed`, whereas an incomplete or absent extractor still forces `Unclear`.
 
 ### 4.3 Stage Override Reporting (Decision 3B)
 
-- **Alignment:** `#159` (PR `#196`), `#158`, `#161` (PR `#194`), `#180`, and `#97`.
+- **Alignment:** `#159` (PR `#196`, merged), `#158` (PR `#197`, merged), `#161` (PR `#194`, merged), `#180`, and `#97`.
 - **Rule:** Any `stage` (or `baselineStage`) inside an expectation file acts as an overridable default. `ValidationReport` always records `fileStage` and `fileBaselineStage` (when a file supplied them) alongside `evaluatedStage` and `evaluatedBaselineStage` (actually checked). When a caller overrides `evaluatedStage`, the validator ignores any file `baselineStage` that is equal to or newer than `evaluatedStage` and rejects requests where `evaluatedBaselineStage == evaluatedStage`.
 - **Reason:** An architect can switch the shared stage selector (`#97`) between `step-05` and `step-06` to run one target expectation set against both stages and observe deviations change from `Contradicted` to `Confirmed`.
 
@@ -165,11 +166,11 @@ All curated statements in [step-06.yaml](../backend/expectations/step-06.yaml) u
 
 ### 6.1 Affected Components and Callers
 
-- **Backend LLM interface:** `migrator:backend/app/llm.py:47-193` (reused unchanged via `LlmProvider.complete()`).
+- **Backend LLM interface:** `migrator:backend/app/llm.py:47-193` (reused unchanged via `LlmProvider.complete()`, supporting local Ollama, external OpenAI-compatible services such as the FAU LLM service via `OpenAiCompatibleProvider`, and `MockLlmProvider`).
 - **Backend source previews:** `migrator:backend/app/source_fragments.py:73-79` (optional post-verdict preview enrichment).
-- **Shared graph contracts:** `migrator:backend/shared_contracts/records.py` (extended with per-domain coverage fields alongside `#159` and `#181`–`#184`).
-- **Neo4j persistence and queries:** `migrator:backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/neo4j.py` and PR `#196`'s `Neo4jGraphStore`.
-- **Frontend UI (pending customer decision):** `migrator:frontend/src/components/chat/ChatInterface.tsx`, `migrator:frontend/src/services/viewRouting.ts:4-8`, and `migrator:frontend/src/components/Navbar.tsx:14-106`.
+- **Shared graph contracts:** `migrator:backend/shared_contracts/records.py`, `source_span.py`, and `graph_keys.py` (merged `#159` baseline providing `SourceSpan`, `StageContext`, `ComponentContext`, `ExtractionCoverage`, `GraphContext`, and `GraphKey`; extended in `#130` Phase 2 with per-domain coverage fields and one shared public `git:...` locator helper, and populated by `#181`–`#184`).
+- **Neo4j persistence and queries:** `migrator:backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/neo4j.py` (`Neo4jPersistenceWriter` facade), `neo4j_store.py` (`Neo4jGraphStore`), `neo4j_models.py`, and `neo4j_context.py` (existing baseline on `develop` from merged `#159` / PR `#196`), plus a shared `stage -> snapshot` lookup helper reused by `#130` Phase 2 and `#161`.
+- **Frontend UI (pending customer decision):** `migrator:frontend/src/components/chat/ChatInterface.tsx`, `migrator:frontend/src/services/viewRouting.ts:4-8`, and `migrator:frontend/src/components/Navbar.tsx:14-150`.
 
 ### 6.2 Open Product Decisions for Customer Review
 
@@ -193,10 +194,11 @@ This decoupling keeps Phase 1 and Phase 2 completely unblocked.
 - **Phase 1 (Complete in Sprint 9 — Research and Curated Expectations):**
   - [architecture-validation-research.md](architecture-validation-research.md) (this document) linked in [README.md](README.md).
   - [step-06.yaml](../backend/expectations/step-06.yaml) with automated integrity tests in [test_architecture_expectations_fixture.py](../backend/tests/test_architecture_expectations_fixture.py).
-- **Phase 2 (Optional in Sprint 9 — Unblocked Backend Core):**
-  - Implement the UI-independent Approach 2 validator engine (`ValidationRequest`, `ValidationReport`, `SpanEvidence`, `CoverageReceipt`, Step 1 planner, Step 2 `code_symbols` adapter + `(stage, component, domain)` coverage gate, Step 3 judge + Python citation check).
+- **Phase 2 (Unblocked Backend Core on Top of Merged `#159`):**
+  - Extend `#159`'s `ExtractionCoverage` / `:ExtractionRun` with per-`(component, domain)` `DomainCoverageStatus` and `scannedFileCount` (Gap 1, covering `code_symbols`), promote one shared public `git:...` span locator helper in `shared_contracts`, and introduce a shared Neo4j `stage -> snapshot` lookup helper reusable by `#161` (Gap 8).
+  - Implement the UI-independent Approach 2 validator engine (`ValidationRequest`, `ValidationReport`, `SpanEvidence` embedding `shared_contracts.SourceSpan`, `CoverageReceipt` built on `ExtractionCoverage` / `Neo4jGraphStore`, Step 1 planner, Step 2 `code_symbols` adapter + `(stage, component, domain)` coverage gate, Step 3 judge + Python citation check).
   - Add a CLI runner (like `backend/app/stage_compare.py`) and offline unit and integration tests against `backend/tests/fixtures/catalog-step-06-handoff/` with `MockLlmProvider` to prove `Confirmed` and `Contradicted` on `code_symbols` and deterministic `Unclear` for unloaded components (`monolith`) and absent runtime extractors (`#181`–`#184`).
-- **Phase 3 (Postponed Until `#159`, `#181`–`#184`, and Customer UI Decision):**
+- **Phase 3 (Postponed Until `#181`–`#184` and Customer UI Decision):**
   - Add Neo4j query adapters for `deployments`, `proxy_routes`, `http_clients`, `databases`, and `kafka`.
   - Expose `POST /api/validate-architecture` and wire the customer-selected UI (Chat mode, `Validate` tab, or both).
   - Enable full `step-05` -> `step-06` Neo4j integration tests over [step-06.yaml](../backend/expectations/step-06.yaml).
