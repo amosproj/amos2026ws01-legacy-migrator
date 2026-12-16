@@ -24,6 +24,7 @@ from shared_contracts.records import (
     CompareRequest,
     ComparisonResult,
     ExternalSymbolObservationRecord,
+    GraphContext,
     GraphEdge,
     GraphNode,
     MigrationManifest,
@@ -34,6 +35,7 @@ from shared_contracts.records import (
     UnresolvedSymbolObservationRecord,
     VectorDocumentRecord,
 )
+from shared_contracts.route_transitions import RouteTransition
 
 ProjectContractPayload = (
     SnapshotIdentity
@@ -43,6 +45,7 @@ ProjectContractPayload = (
     | UnresolvedSymbolObservationRecord
     | CodeGraphRecord
     | RelationshipRecord
+    | GraphContext
     | GraphNode
     | GraphEdge
     | SymbolQueryResult
@@ -56,6 +59,7 @@ ProjectContractPayload = (
     | VectorDocumentRecord
     | CompareRequest
     | ComparisonResult
+    | RouteTransition
 )
 
 ProjectContract = Annotated[

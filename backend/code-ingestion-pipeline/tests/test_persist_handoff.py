@@ -12,6 +12,7 @@ from migration_assistant.bootstrap import cli
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from shared_contracts.records import (
     ExternalSymbolObservationFact,
+    GraphContext,
     RelationshipFact,
     SymbolObservationFact,
     UnresolvedSymbolObservationFact,
@@ -132,7 +133,12 @@ def test_fact_json_round_trips(saved_handoff, with_optional_values):
 def test_cli_persists_saved_handoff(saved_handoff, cli_persistence, persistence_writer, capsys):
     directory, expected = saved_handoff
     assert cli.run_persistence_from_handoff(["--handoff-dir", str(directory)]) == 0
-    persistence_writer.persist_handoff.assert_called_once_with(expected)
+    persistence_writer.persist_handoff.assert_called_once()
+    assert persistence_writer.persist_handoff.call_args.args == (expected,)
+    context = persistence_writer.persist_handoff.call_args.kwargs["context"]
+    assert isinstance(context, GraphContext)
+    assert context.snapshot_id == expected.snapshot_id
+    persistence_writer.persist_context.assert_not_called()
     assert expected.snapshot_id in capsys.readouterr().out
 
 

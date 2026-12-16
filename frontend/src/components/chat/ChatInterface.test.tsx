@@ -5,7 +5,62 @@ import { ComparisonProvider } from '../../context/ComparisonProvider';
 import { useComparison } from '../../context/comparisonContext';
 import * as api from '../../services/api';
 import { getComparisonById } from '../../services/comparisons';
+import { apiUrl } from '../../services/http';
 import { ChatInterface } from './ChatInterface';
+
+const position = {
+  stage: 'step-06',
+  repoId: 'legacy-example-catalog-service',
+  path: 'src/main/java/com/ibm/catalog/CategoryResource.java',
+  commitSha: '474422cf156eb9bcce4267578b089a15edcc3733',
+  startLine: 17,
+  endLine: 17,
+};
+const githubUrl = `https://github.com/legacy-modernization-example/${position.repoId}/blob/${position.commitSha}/${position.path}#L17-L17`;
+const source = { position, githubUrl, fragment: '@Path("/CustomerOrderServicesWeb/jaxrs/Category")' };
+const resource = {
+  snapshotId: 'catalog-snapshot',
+  observationId: 'category-resource',
+  name: 'CategoryResource',
+  kind: 'class',
+  sourceStatus: 'source_backed',
+};
+const method = { ...resource, observationId: 'list-categories', name: 'listCategories', kind: 'method' };
+
+function neighborsUrl({ snapshotId, observationId }: typeof resource) {
+  return apiUrl(`graph/snapshots/${snapshotId}/observations/${observationId}/neighbors`);
+}
+
+function mockRelationshipChat() {
+  const events = [
+    { type: 'evidence', text: JSON.stringify([{ ...source, symbol: resource }, { ...source, symbol: method }]) },
+    { type: 'content', text: 'Here are the catalog symbols.' },
+  ];
+  return vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    new Response(events.map((event) => `${JSON.stringify(event)}\n`).join('')),
+  );
+}
+
+function buttonWithText(container: HTMLElement, label: string) {
+  const button = Array.from(container.querySelectorAll('button')).find((button) =>
+    button.textContent?.includes(label),
+  );
+  if (!button) throw new Error(`Button "${label}" was not found.`);
+  return button;
+}
+
+function evidenceLinks(container: HTMLElement) {
+  return Array.from(container.querySelectorAll<HTMLAnchorElement>('a[title="Open on GitHub"]'));
+}
+
+function relationshipSidebar(container: HTMLElement) {
+  const panels = container.querySelectorAll<HTMLElement>('aside, [role="complementary"]');
+  expect(panels).toHaveLength(1);
+  return panels[0];
+}
+vi.mock('./IngestionControls', () => ({
+  IngestionControls: () => null,
+}));
 
 function ComparisonControls() {
   const { activeView, comparison, selectComparison, selectView } = useComparison();
@@ -111,17 +166,6 @@ describe('ChatInterface', () => {
   });
 
   it('shows returned source fragments with pinned links to the reference repository', async () => {
-    const position = {
-      stage: 'step-06',
-      repoId: 'legacy-example-catalog-service',
-      path: 'src/main/java/com/ibm/catalog/CategoryResource.java',
-      commitSha: '474422cf156eb9bcce4267578b089a15edcc3733',
-      startLine: 17,
-      endLine: 17,
-    };
-    const githubUrl = `https://github.com/legacy-modernization-example/${position.repoId}/blob/${position.commitSha}/${position.path}#L17-L17`;
-    const fragment = '@Path("/CustomerOrderServicesWeb/jaxrs/Category")';
-    const source = { position, githubUrl, fragment };
     const events = [
       { type: 'sources', text: JSON.stringify(['llm:mock']) },
       {
@@ -144,13 +188,151 @@ describe('ChatInterface', () => {
       enterQuery(container, 'Where is the Category route?');
     });
 
-    const links = container.querySelectorAll('a[title="Open on GitHub"]');
+    const links = evidenceLinks(container);
     expect(links).toHaveLength(1);
     expect(links[0].getAttribute('href')).toBe(githubUrl);
     expect(container.textContent).toContain('CategoryResource.java:17');
-    expect(container.querySelector('pre code')?.textContent).toBe(fragment);
+    expect(container.querySelector('pre code')?.textContent).toBe(source.fragment);
     expect(container.textContent).not.toContain('llm:mock');
     expect(container.textContent).not.toContain('Migrated to Target');
+    expect(links[0].parentElement?.textContent).toContain('Relationships unavailable');
+    act(() => root.unmount());
+  });
+
+  it('explores each citation and follows a neighbor within the original snapshot and step', async () => {
+    const external = {
+      snapshotId: resource.snapshotId,
+      observationId: 'external-client',
+      name: 'CatalogClient',
+      kind: 'external',
+      sourceStatus: 'external',
+    };
+    const repository = { ...resource, observationId: 'category-repository', name: 'CategoryRepository' };
+    const fetchSpy = mockRelationshipChat()
+      .mockResolvedValueOnce(Response.json({ symbol: resource, neighbors: [] }))
+      .mockResolvedValueOnce(Response.json({
+        symbol: method,
+        neighbors: [{
+          symbol: external,
+          relationships: [
+            { type: 'CALLS', direction: 'outgoing', label: 'Calls' },
+            { type: 'CALLS', direction: 'incoming', label: 'Called by' },
+            { type: 'RELATED_TO', direction: 'incoming', label: 'Related to' },
+          ],
+        }],
+      }))
+      .mockResolvedValueOnce(Response.json({
+        symbol: external,
+        neighbors: [{
+          symbol: repository,
+          relationships: [{ type: 'REFERENCES', direction: 'incoming', label: 'Referenced by' }],
+        }],
+      }));
+
+    const { container, root } = renderChat('step-01-to-step-05');
+    await act(async () => enterQuery(container, 'Which catalog symbols are related?'));
+
+    const links = evidenceLinks(container);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([githubUrl, githubUrl]);
+    expect(links[0].parentElement?.parentElement?.textContent).toContain('CategoryResource · class');
+    expect(links[1].parentElement?.parentElement?.textContent).toContain('listCategories · method');
+    const [first, second] = links.map((link) => buttonWithText(link.parentElement!, 'View Graph Node'));
+
+    await act(async () => first.click());
+    const sidebar = relationshipSidebar(container);
+    const back = buttonWithText(sidebar, 'Back');
+    expect(back.disabled).toBe(true);
+    expect(sidebar.getAttribute('aria-label')).toBe('View Graph Node');
+    expect(Array.from(sidebar.querySelectorAll('h3'), (heading) => heading.textContent))
+      .toEqual(['Selected Node', 'Relationships']);
+    expect(sidebar.textContent).toContain(resource.name);
+    expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
+    expect(sidebar.textContent).toContain('Source-backed');
+    expect(sidebar.textContent).not.toContain(position.path);
+    expect(sidebar.textContent).not.toContain(position.commitSha.slice(0, 8));
+    expect(sidebar.querySelector('a')).toBeNull();
+    expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(resource));
+    const callsAfterOpening = fetchSpy.mock.calls.length;
+    await act(async () => first.click());
+    expect(fetchSpy).toHaveBeenCalledTimes(callsAfterOpening);
+
+    await act(async () => second.click());
+    expect(relationshipSidebar(container)).toBe(sidebar);
+    expect(sidebar.textContent).toContain(method.name);
+    expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
+    expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(method));
+    const incoming = sidebar.querySelector<HTMLElement>('section[aria-label="Incoming"]')!;
+    const outgoing = sidebar.querySelector<HTMLElement>('section[aria-label="Outgoing"]')!;
+    const incomingNeighbor = buttonWithText(incoming, external.name);
+    const outgoingNeighbor = buttonWithText(outgoing, external.name);
+    expect(incomingNeighbor.textContent).toContain('Called by');
+    expect(incomingNeighbor.textContent).toContain('Related to');
+    expect(incomingNeighbor.textContent).not.toContain('(incoming)');
+    expect(incomingNeighbor.textContent).not.toContain('Calls');
+    expect(outgoingNeighbor.textContent).toContain('Calls');
+    expect(outgoingNeighbor.textContent).not.toContain('Called by');
+    expect(outgoingNeighbor.textContent).toContain(external.kind);
+
+    await act(async () => outgoingNeighbor.click());
+    expect(relationshipSidebar(container)).toBe(sidebar);
+    expect(sidebar.textContent).toContain(external.name);
+    expect(sidebar.textContent).not.toContain(method.name);
+    expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
+    expect(buttonWithText(sidebar, repository.name).textContent).toContain('Referenced by');
+    expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(external));
+
+    const requestCount = fetchSpy.mock.calls.length;
+    expect(back.disabled).toBe(false);
+    await act(async () => back.click());
+    expect(sidebar.textContent).toContain(method.name);
+    expect(buttonWithText(sidebar, external.name).textContent).toContain('Called by');
+    await act(async () => back.click());
+    expect(sidebar.textContent).toContain(resource.name);
+    expect(sidebar.textContent).toMatch(/step[ -]0?6/i);
+    expect(back.disabled).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(requestCount);
+    clickButtonByTestId(container, 'switch-56');
+    expect(container.querySelector('aside[aria-label="View Graph Node"]')).toBeNull();
+    clickButtonByTestId(container, 'switch-15');
+    expect(container.querySelector('aside[aria-label="View Graph Node"]')).toBeNull();
+    act(() => root.unmount());
+  });
+
+  it('keeps the symbol visible for missing, failed, and empty lookups and recovers on Retry', async () => {
+    const fetchSpy = mockRelationshipChat()
+      .mockResolvedValueOnce(Response.json({
+        detail: { code: 'symbol_not_found', message: 'The symbol was not found in the requested graph snapshot.' },
+      }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({
+        detail: { code: 'graph_lookup_failed', message: "Could not read the symbol's neighbors from the graph." },
+      }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ symbol: method, neighbors: [] }))
+      .mockResolvedValueOnce(Response.json({ symbol: resource, neighbors: [] }));
+
+    const { container, root } = renderChat();
+    await act(async () => enterQuery(container, 'Show the catalog relationships.'));
+    const [first, second] = evidenceLinks(container).map((link) =>
+      buttonWithText(link.parentElement!, 'View Graph Node'),
+    );
+
+    await act(async () => first.click());
+    const sidebar = relationshipSidebar(container);
+    expect(sidebar.textContent).toContain(resource.name);
+    expect(sidebar.textContent).toMatch(/symbol.*not found/i);
+
+    await act(async () => second.click());
+    expect(sidebar.textContent).toContain(method.name);
+    expect(sidebar.textContent).toMatch(/could not (read|load)|lookup failed|failed to load/i);
+
+    await act(async () => buttonWithText(sidebar, 'Retry').click());
+    expect(sidebar.textContent).toContain(method.name);
+    expect(sidebar.textContent).toMatch(/no (direct )?(neighbors|relationships|connected symbols)/i);
+    expect(sidebar.textContent).not.toContain('Retry');
+    expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(method));
+    await act(async () => buttonWithText(sidebar, 'Back').click());
+    expect(sidebar.textContent).toContain(resource.name);
+    expect(sidebar.textContent).not.toMatch(/symbol.*not found/i);
+    expect(fetchSpy.mock.lastCall?.[0]).toBe(neighborsUrl(resource));
     act(() => root.unmount());
   });
 

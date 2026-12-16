@@ -320,6 +320,38 @@ Sources: `proxy@e9082cc:nginx-catalog.conf:9-70`,
 `proxy@2345af9:nginx-splitted-frontend-open.conf:9-36`,
 `proxy@c52d943:nginx-catalog-native.conf:9-76`.
 
+#### Acceptance check for the Catalog transition (#37)
+
+From [`backend/`](../backend/), use a local `legacy-example-stages`
+checkout with the `step-05` and `step-06` tags and initialized `proxy`,
+`monolith` and `catalog-service` submodules containing the pinned commits:
+
+```bash
+uv run --locked python -m scripts.verify_catalog_transition /absolute/path/to/legacy-example-stages
+```
+
+The check reads Git objects without modifying the checkout and needs no Neo4j,
+model or network access. It verifies the reviewed tags, component Git links,
+startup/Compose/proxy configuration and handler declarations, and prints each
+repository, commit, path and line. It exits nonzero if the evidence cannot be verified.
+Add `--json` for the two structured route transitions. Their shape is the
+[shared route transition contract](../backend/shared_contracts/route_transitions.py),
+which is part of the [generated project schema](../backend/schemas/project-contract.schema.json).
+Each citation pairs a commit-pinned `SourceSpan` with its role: `launch_script`,
+`build_mapping`, `compose_service`, `proxy_config`, `proxy_upstream`, `proxy_route`
+or `route_handler`. Consumers such as the arc42 views (#180) can therefore reuse
+deployment or handler citations without re-deriving them from file paths.
+The [backend evaluator](../backend/app/migration_status.py) compares
+only resolved route targets, independent of how those facts were collected. It
+reports `unknown` when either stage has missing or conflicting target evidence.
+
+The result is limited to the configured path for Product and Category:
+the `step-05` proxy targets the monolith; in `step-06` those routes target
+`catalog-service`, even though both old handlers remain in the monolith.
+This is not a runtime probe or a general status query. Live graph-backed
+classification needs stage context (#159) and active deployment/routing facts
+(#181/#182); the query belongs with #54.
+
 ### 6.2 Containers (host:container ports)
 
 | Container | step-04d | step-05 | step-06 | 05 → 06 |

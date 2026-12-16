@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from neo4j.exceptions import DriverError, Neo4jError
 
 from migration_assistant import api as migration_api
-from shared_contracts.records import SnapshotIdentity, SymbolQueryResult
+from shared_contracts.records import SnapshotIdentity, SymbolQueryResult, SymbolQuerySymbol
 
 from .source_fragments import (
     FragmentFetcher,
@@ -115,6 +115,23 @@ def resolve_question_fragments(
     load_entities: Callable[[str], Iterable[SnapshotEntity]] | None = None,
 ) -> list[SourceFragment]:
     """Find named Catalog symbols and resolve their pinned source evidence."""
+    return [
+        fragment
+        for _, fragment in resolve_question_evidence(
+            question, step_id, snapshot, fetcher, load_entities=load_entities
+        )
+    ]
+
+
+def resolve_question_evidence(
+    question: str,
+    step_id: str,
+    snapshot: SnapshotIdentity,
+    fetcher: LoaderFragmentFetcher,
+    *,
+    load_entities: Callable[[str], Iterable[SnapshotEntity]] | None = None,
+) -> list[tuple[SymbolQuerySymbol, SourceFragment]]:
+    """Keep the selected observations paired with their pinned fragments."""
     catalog = load_catalog_symbols(step_id, snapshot, fetcher, load_entities=load_entities)
     selected = select_question_symbols(question, catalog)
-    return resolve_symbol_fragments(selected, fetcher)
+    return list(zip(selected.symbols, resolve_symbol_fragments(selected, fetcher), strict=True))

@@ -9,7 +9,7 @@ The SunsetTracker frontend is a standalone, decoupled React application built wi
 
 1. **Chat Query Interface (`ChatUI`)**: Natural language queries answering key legacy-modernization questions (FR-06 through FR-09), complete with line-level GitHub source traceability and AST evidence cards.
 2. **arc42 Views UI (`ViewsUI`)**: Interactive architecture views (System Context, Building Block View with status coloring, and Deployment View) rendered via Mermaid.
-3. **Git Comparisons (`DiffUI`)**: A GitHub-first workflow for selecting a repository, choosing base/head branches from dropdowns, and reviewing changed-file explanations, risk, and migration warnings.
+3. **Stage Comparison (`DiffInterface`)**: Compares the earlier and later stage of the selected migration comparison through `POST /api/comparison`, showing per-component statuses and counts plus changed files, symbols and relationships with commit-pinned evidence.
 
 ## Local development
 
@@ -40,7 +40,11 @@ The application runs at **`http://localhost:3000`**.
   newline-delimited JSON and rendered token by token; a Stop button cancels
   long-running generations. Connection and LLM errors are shown in the chat.
 * **Source Evidence:** The chat displays excerpts and commit-pinned GitHub links
-  returned by the backend. Follow the
+  returned by the backend. Choose **View Graph Node** on a citation to see the
+  symbol's incoming and outgoing relationships. Select a neighbor to explore its
+  connections in the same sidebar, within the citation's snapshot and migration
+  step. Use **Back** to return to the previous node. Cards without graph data
+  display **Relationships unavailable**. Follow the
   [Catalog chat demo](../backend/README.md#catalog-chat-demo-with-neo4j) to enable
   evidence. The arc42 views use mock view definitions.
 * **Licensing Compliance:** Built entirely using permissive open-source packages (MIT / Apache-2.0 / BSD).

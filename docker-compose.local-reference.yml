@@ -1,0 +1,21 @@
+# Optional development Compose override. See Documentation/containers.md.
+services:
+  backend:
+    environment:
+      INGESTION_SOURCE: /reference-source
+      SSH_AUTH_SOCK: ""
+    volumes:
+      - type: bind
+        source: ${SUNSETTRACKER_LOCAL_REFERENCE:?Set SUNSETTRACKER_LOCAL_REFERENCE to a local legacy-example-stages checkout}
+        target: /reference-source
+        read_only: true
+        bind:
+          create_host_path: false
+      - /dev/null:/run/reference-ssh-agent:ro
+      - reference-local-workspace:/reference-workspace
+  volume-init:
+    volumes:
+      - reference-local-workspace:/reference-workspace
+
+volumes:
+  reference-local-workspace:
