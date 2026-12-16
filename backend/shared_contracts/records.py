@@ -193,6 +193,8 @@ class _FactRecord(_ContractModel):
     @classmethod
     def add_envelope_constants(cls, values: Any) -> Any:
         if isinstance(values, dict):
+            # Copy so union validation does not leak defaults into later candidates.
+            values = dict(values)
             if "schema_version" not in values and "schemaVersion" not in values:
                 values["schema_version"] = SCHEMA_VERSION
             if "record_type" not in values and "recordType" not in values:
