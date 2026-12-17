@@ -162,8 +162,8 @@ if [[ -z "${SUNSETTRACKER_BACKEND_IMAGE:-}" && -z "${SUNSETTRACKER_FRONTEND_IMAG
 fi
 compose_started=1
 "${compose[@]}" up --no-build "${pull_options[@]}" -d --wait neo4j
+"${compose[@]}" run --rm --no-deps "${pull_options[@]}" volume-init
 "${compose[@]}" run --rm --no-deps "${pull_options[@]}" ingestion
-"${compose[@]}" run --rm --no-deps volume-init
 if ! "${compose[@]}" up --no-build "${pull_options[@]}" -d --wait backend frontend; then
     "${compose[@]}" logs backend frontend || true
     exit 1

@@ -76,10 +76,11 @@ Neo4j. The Git checkout stays in the Docker volume
 fetches from GitHub again and regenerates the graph and source export. The
 volume contains a local copy of the reference code on this Docker host. A
 short-lived root init service assigns the checkout and ingestion-run volumes
-to the current container UID/GID before the backend starts; the backend itself
-runs without root. A root-started backend entrypoint adds the numeric runtime
-UID/GID to the container account files before dropping privileges to launch
-Uvicorn; OpenSSH needs that account entry to use the agent. The
+to the runtime UID/GID before the startup import. The importer and backend
+both use that identity, so Git can reuse the checkout on subsequent starts
+without bypassing its ownership checks. The container entrypoint prepares the
+runtime account before dropping privileges; OpenSSH needs that account entry
+to use the agent. The
 launchers use the host UID/GID on Linux and macOS and `1000:1000` on Windows.
 
 The tester still preloads `step-06` during startup. In the app's Query Terminal,
