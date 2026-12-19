@@ -80,27 +80,38 @@ graph entity.
 
 ## Current state
 
-Status: in progress
-Next step: plan step 2
+Status: implemented and verified locally; not pushed
+Next step: industry partner decides whether to propose it to the team (comment on #213, then draft PR into develop)
 Blockers: none
 
 ## Plan
 
 <!-- Small steps, each independently verifiable. Link a detailed plan file here if your agent writes one. -->
-- [ ] 1. Existing behaviour preserved: sidebar list, Back and neighbour selection tests in `ChatInterface.test.tsx` pass unchanged
-- [ ] 2. `egoGraph.ts`: pure mapping from the selected symbol and its neighbours to graph elements, with unit tests
-- [ ] 3. `EgoGraph.tsx`: Cytoscape.js rendering, loaded on demand, click on a neighbour selects it; tests with a mocked Cytoscape
-- [ ] 4. Sidebar: List/Graph switch and a larger graph view; tests
-- [ ] 5. Lint, typecheck, tests, build; end-to-end check with images built from this branch
+- [x] 1. Existing behaviour preserved: sidebar list, Back and neighbour selection tests in `ChatInterface.test.tsx` pass unchanged
+- [x] 2. `egoGraphElements.ts`: pure mapping from the selected symbol and its neighbours to graph elements, with unit tests
+- [x] 3. `EgoGraph.tsx`: Cytoscape.js rendering, loaded on demand, click on a neighbour selects it; tests with a mocked Cytoscape
+- [x] 4. Sidebar: List/Graph switch and a larger graph view; tests
+- [x] 5. Lint, typecheck, tests, build; end-to-end check with images built from this branch
 
 ## Decisions
 
 <!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
+- 2026-12-19 – Cytoscape.js instead of Mermaid for the graph – the graph needs click-to-select, zoom and drag; Mermaid draws static diagrams and re-lays out on every change. Cytoscape.js (MIT) is already in the bundle as a Mermaid dependency, so the direct dependency only raises its version (3.34.4 → 3.35.1, one copy). Rejected: Sigma.js (WebGL, only needed for thousands of nodes), react-force-graph (little layout control), neovis.js (queries Neo4j from the browser with database credentials, last release 2023), Neo4j NVL (own licence, unclear), React Flow (no graph layout).
+- 2026-12-19 – Cytoscape is loaded with a dynamic `import()` – the chat does not load it until a graph is shown; Vite puts it in its own chunk, which Mermaid shares.
+- 2026-12-19 – The list stays the default view, the graph is a switch – keeps today's behaviour and tests, and the list remains the accessible alternative to the canvas.
+- 2026-12-19 – Edge labels use the relationship type (`calls`, `declares member`), not the direction-specific label (`Called by`) – an edge is drawn from source to target, so the type reads correctly along the arrow.
+- 2026-12-19 – Concentric layout with `minNodeSpacing: 100` and a start zoom of at most 1.5 – with less spacing, labels of neighbouring nodes overlapped (checked in Chrome with ProductResource, 13 neighbours, and ProductResource.java, 30 neighbours).
+- 2026-12-19 – The pure mapping lives in `egoGraphElements.ts`, not `egoGraph.ts` – next to `EgoGraph.tsx`, a name that differs only in case resolves to the wrong file on case-insensitive file systems (Windows, macOS default).
 
 ## Validation log
 
 <!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
+- 2026-12-19 – `frontend/`, `npx vitest run src/components/chat` (node:22 container) – 20 passed; existing `ChatInterface.test.tsx` (10) unchanged and green; new `RelationshipSidebar.test.tsx` mocks `cytoscape`.
+- 2026-12-19 – `frontend/`, `npm run lint`, `npm run typecheck`, `npx vitest run`, `npm run build` (node:22 container) – clean; 108 tests passed; build ok. The build warning about chunks over 500 kB comes from Mermaid's `elk` chunk and exists on `develop` too.
+- 2026-12-19 – End-to-end: images built from this branch (`docker compose ... -f docker-compose.local-reference.yml up -d --build backend frontend`), step-06 ingested, Chrome – "Where is ProductResource defined?", View Graph Node, Graph: ProductResource with 13 neighbours; Enlarge graph opens the dialog; clicking ProductResource.java selects it (30 neighbours); Back returns. Labels readable after the spacing change.
 
 ## Noticed, out of scope
 
 <!-- Problems found along the way. Turn them into issues; do not fix them in this branch. -->
+- 2026-12-19 – With `docker-compose.local-reference.yml` the chat shows "Backend returned HTTP 503: Could not read the reference stage tags: fatal: detected dubious ownership in repository at '/reference-source/.git'". Chat and graph still work. Probably the same ownership problem that #158 fixed for the tester stack.
+- 2026-12-19 – Two-hop neighbourhoods need a depth parameter in the neighbours endpoint; not part of this branch.
