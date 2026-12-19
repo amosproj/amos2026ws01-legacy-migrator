@@ -176,9 +176,12 @@ from pathlib import Path
 
 from migration_assistant.api import (
     associate_snapshot_context,
+    extract_database_access,
     ingest_step,
+    load_database_access,
     load_snapshot,
     load_snapshot_context,
+    persist_database_access,
     persist_handoff,
 )
 from migration_assistant.domain.reference_source import load_config
@@ -201,7 +204,7 @@ associated = associate_snapshot_context(
 ```
 
 `ingest_step` keeps its existing `(config, output_dir, *, source_export=None, on_loaded=None, progress=None)` signature and returns a `PipelineResult`.
-`PipelineService.run` also keeps its existing call signature, writes `graph-context.json` and per-component `extraction-coverage.json`, and now calls `PersistenceWriter.persist_handoff(handoff, context=context)`. Any custom `PersistenceWriter` implementation must accept `context: GraphContext | None = None` on `persist_handoff` and implement `persist_context(context: GraphContext) -> None`.
+`PipelineService.run` also keeps its existing call signature, writes `graph-context.json`, `database-access.json`, and per-component `extraction-coverage.json`, and calls `PersistenceWriter.persist_handoff(handoff, context=context)` followed by `PersistenceWriter.persist_database_access(database_access)`. Any custom `PersistenceWriter` implementation must accept `context: GraphContext | None = None` on `persist_handoff` and implement `persist_context(context: GraphContext) -> None` and `persist_database_access(graph: DatabaseAccessGraph) -> None`. See [database access extraction](../../Documentation/graph-schema/database-access-extraction.md) for supported rules, Neo4j representation, and limitations.
 
 `persist_handoff` remains compatible with a single `handoff_dir` argument and accepts optional keyword-only overrides (`project_id`, `project_name`, `project_source`, `project_public_url`, `stage_id`, `ordinal`). It returns rejected rows in `handoff.issues`.
 `associate_snapshot_context` attaches extended project, stage, component, file, and evidence context to an already-persisted snapshot in Neo4j without altering existing observations or symbol relationships.
@@ -249,6 +252,7 @@ Each successful source load creates a unique run directory:
   entities.jsonl
   relationships.jsonl
   graph-context.json
+  database-access.json
   relationship-issues.jsonl       # only when normalization reports issues
   graphs/<repoId>/
     extract.log

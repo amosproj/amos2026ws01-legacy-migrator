@@ -78,6 +78,8 @@ flowchart TD
 | `Commit` | `(repo_id, commit_sha)` | Pinned Git revision referenced by `ComponentState` and `File` nodes. |
 | `Evidence` | `evidence_id` | Canonical provenance node (`source_span`, `source_file`, `commit`, or `reference` locator) preserving existing `git:...` evidence references. |
 | `Observation` | `(snapshot_id, observation_id)` | Existing `:SymbolObservation`, `:ExternalSymbolObservation`, and `:UnresolvedSymbolObservation` nodes and symbol-to-symbol relationships. |
+| `Datastore` | `(snapshot_id, datastore_id)` | Snapshot-scoped database endpoint (`db2`, `postgresql`, etc.) or explicit `unresolved` / `ambiguous` / `unsupported` binding; see [database-access-extraction.md](database-access-extraction.md). |
+| `Table` | `(snapshot_id, table_id)` | Snapshot-scoped database table stored by one `Datastore`, linked via `READS_TABLE`, `WRITES_TABLE`, `MAPS_TABLE`, `INITIALIZES_TABLE`, and `UNKNOWN_DATABASE_ACCESS`. |
 
 ### Stage identity, analysis identity, and missing context
 

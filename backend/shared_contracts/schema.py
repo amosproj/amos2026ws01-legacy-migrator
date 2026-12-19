@@ -23,6 +23,7 @@ from shared_contracts.records import (
     CodeGraphRecord,
     CompareRequest,
     ComparisonResult,
+    DatabaseAccessGraph,
     ExternalSymbolObservationRecord,
     GraphContext,
     GraphEdge,
@@ -46,6 +47,7 @@ ProjectContractPayload = (
     | CodeGraphRecord
     | RelationshipRecord
     | GraphContext
+    | DatabaseAccessGraph
     | GraphNode
     | GraphEdge
     | SymbolQueryResult

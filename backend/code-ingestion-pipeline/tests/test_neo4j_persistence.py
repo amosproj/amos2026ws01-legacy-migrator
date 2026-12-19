@@ -19,6 +19,7 @@ import pytest
 from neo4j import GraphDatabase
 from neo4j.exceptions import ConstraintError
 
+from migration_assistant.adapters.outbound.database_access import extract_database_access
 from migration_assistant.adapters.outbound.graphify_relationships import write_jsonl_records
 from migration_assistant.adapters.outbound.neo4j import Neo4jPersistenceWriter
 from migration_assistant.application.graph_context import build_graph_context
@@ -66,6 +67,12 @@ def database():
             )
             driver.execute_query(
                 "MATCH (n:Observation) WHERE n.snapshot_id IN $snapshots DETACH DELETE n",
+                snapshots=snapshots,
+                database_="neo4j",
+            )
+            driver.execute_query(
+                "MATCH (n) WHERE (n:Table OR n:Datastore) AND n.snapshot_id IN $snapshots "
+                "DETACH DELETE n",
                 snapshots=snapshots,
                 database_="neo4j",
             )
@@ -1074,3 +1081,58 @@ def test_associate_with_minimal_handoff_dir_preserves_neo4j_run_diagnostics(data
             proj_id=proj_id,
             database_="neo4j",
         )
+
+
+def test_persists_database_access_round_trip_and_cleans_up_on_snapshot_replacement(database):
+    from test_database_access import build_step_06_monolith_and_db2_fixture
+
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    sources, entities = build_step_06_monolith_and_db2_fixture(snapshot)
+    initial_handoff = RelationshipHandoffResult(
+        snapshot_id=snapshot,
+        entity_count=len(entities),
+        relationship_count=0,
+        all_entities=entities,
+        all_relationships={},
+    )
+    ctx = build_graph_context(
+        snapshot_id=snapshot,
+        entities=entities,
+        relationships={},
+        sources=sources,
+        stage_id="step-06",
+        has_run_metadata=True,
+    )
+    db_graph = extract_database_access(
+        snapshot_id=snapshot,
+        sources=sources,
+        entities=entities,
+    )
+
+    writer.persist_handoff(initial_handoff, context=ctx)
+    writer.persist_database_access(db_graph)
+    writer.persist_database_access(db_graph)
+
+    restored = writer.load_database_access(snapshot)
+    assert restored == db_graph
+    assert writer.load_entities(snapshot) == entities
+
+    mono_product_reads = writer.query_component_table_access(
+        snapshot,
+        repo_id="legacy-example-monolith",
+        datastore_kind="db2",
+        access_kinds=["read"],
+        table_canonical_name="product",
+    )
+    assert len(mono_product_reads) == 1
+    assert mono_product_reads[0]["source_name"] == ".loadProduct()"
+    assert mono_product_reads[0]["datastore_host"] == "storefront-db2"
+    assert mono_product_reads[0]["database_name"] == "ORDERDB"
+
+    # Replacing the snapshot removes prior Table and Datastore nodes for this snapshot cleanly.
+    writer.persist_handoff(handoff(snapshot, []))
+    empty_db = writer.load_database_access(snapshot)
+    assert empty_db.datastores == []
+    assert empty_db.tables == []
+    assert empty_db.accesses == []

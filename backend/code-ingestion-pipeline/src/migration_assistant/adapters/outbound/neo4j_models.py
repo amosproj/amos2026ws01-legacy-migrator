@@ -24,6 +24,8 @@ CODE_GRAPH = NodeModel(GraphNodeType.CODE_GRAPH, (GraphKey.SNAPSHOT_ID, GraphKey
 FILE = NodeModel(GraphNodeType.FILE, (GraphKey.SNAPSHOT_ID, GraphKey.FILE_ID))
 COMMIT = NodeModel(GraphNodeType.COMMIT, (GraphKey.REPO_ID, GraphKey.COMMIT_SHA))
 EVIDENCE = NodeModel(GraphNodeType.EVIDENCE, (GraphKey.EVIDENCE_ID,))
+DATASTORE = NodeModel(GraphNodeType.DATASTORE, (GraphKey.SNAPSHOT_ID, GraphKey.DATASTORE_ID))
+TABLE = NodeModel(GraphNodeType.TABLE, (GraphKey.SNAPSHOT_ID, GraphKey.TABLE_ID))
 
 # Core edge models.
 RECORDED_BY = EdgeModel(
@@ -70,6 +72,29 @@ EVIDENCES_OBSERVATION = EdgeModel(
     RelationshipType.EVIDENCES, EVIDENCE, OBSERVATION, (GraphKey.SNAPSHOT_ID,)
 )
 
+# Database access edge models (#183).
+SCOPES_DATASTORE = EdgeModel(RelationshipType.SCOPES, SNAPSHOT, DATASTORE, (GraphKey.SNAPSHOT_ID,))
+SCOPES_TABLE = EdgeModel(RelationshipType.SCOPES, SNAPSHOT, TABLE, (GraphKey.SNAPSHOT_ID,))
+DATASTORE_STORES_TABLE = EdgeModel(
+    RelationshipType.STORES, DATASTORE, TABLE, (GraphKey.SNAPSHOT_ID,)
+)
+EVIDENCES_DATASTORE = EdgeModel(
+    RelationshipType.EVIDENCES, EVIDENCE, DATASTORE, (GraphKey.SNAPSHOT_ID,)
+)
+EVIDENCES_TABLE = EdgeModel(RelationshipType.EVIDENCES, EVIDENCE, TABLE, (GraphKey.SNAPSHOT_ID,))
+COMPONENT_BINDS_DATASTORE = EdgeModel(
+    RelationshipType.BINDS_DATASTORE,
+    COMPONENT_STATE,
+    DATASTORE,
+    (GraphKey.SNAPSHOT_ID, GraphKey.BINDING_NAME),
+)
+FILE_BINDS_DATASTORE = EdgeModel(
+    RelationshipType.BINDS_DATASTORE,
+    FILE,
+    DATASTORE,
+    (GraphKey.SNAPSHOT_ID, GraphKey.BINDING_NAME),
+)
+
 OBSERVATION_CONSTRAINT = UniqueConstraint(
     "observation_identity", OBSERVATION.label, OBSERVATION.key_fields
 )
@@ -84,5 +109,9 @@ CONTEXT_CONSTRAINTS: tuple[UniqueConstraint, ...] = (
     UniqueConstraint("file_identity", FILE.label, FILE.key_fields),
     UniqueConstraint("commit_identity", COMMIT.label, COMMIT.key_fields),
     UniqueConstraint("evidence_identity", EVIDENCE.label, EVIDENCE.key_fields),
+)
+DATABASE_CONSTRAINTS: tuple[UniqueConstraint, ...] = (
+    UniqueConstraint("datastore_identity", DATASTORE.label, DATASTORE.key_fields),
+    UniqueConstraint("table_identity", TABLE.label, TABLE.key_fields),
 )
 ALL_CORE_CONSTRAINTS: tuple[UniqueConstraint, ...] = (OBSERVATION_CONSTRAINT, *CONTEXT_CONSTRAINTS)

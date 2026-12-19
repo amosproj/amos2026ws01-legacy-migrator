@@ -16,6 +16,10 @@ from migration_assistant.adapters.outbound.neo4j_context import (
     read_snapshot_context,
     resolve_context,
 )
+from migration_assistant.adapters.outbound.neo4j_database import (
+    Neo4jDatabaseWriter,
+    delete_snapshot_database_facts,
+)
 from migration_assistant.adapters.outbound.neo4j_models import ALL_CORE_CONSTRAINTS
 from migration_assistant.adapters.outbound.neo4j_observations import (
     EntityFact,
@@ -33,6 +37,8 @@ from migration_assistant.domain.sources import SourceFile
 from shared_contracts.records import (
     CodeGraphContext,
     CodeGraphRecord,
+    DatabaseAccessGraph,
+    DatabaseAccessKind,
     GraphContext,
     RelationshipFact,
     SnapshotIdentity,
@@ -45,6 +51,7 @@ class Neo4jPersistenceWriter:
     def __init__(self, driver: Driver, *, database: str = "neo4j") -> None:
         self.driver = driver
         self._store = Neo4jGraphStore(driver, database=database)
+        self._database_writer = Neo4jDatabaseWriter(driver, database=database, store=self._store)
 
     def persist_handoff(
         self,
@@ -74,6 +81,34 @@ class Neo4jPersistenceWriter:
     def persist_context(self, context: GraphContext) -> None:
         """Idempotently write or associate extended context without deleting existing code facts."""
         persist_context(self._store, context)
+
+    def persist_database_access(self, graph: DatabaseAccessGraph) -> None:
+        """Persist database mappings, queries, accesses, and datastore bindings additively."""
+        self._database_writer.persist_database_access(graph)
+
+    def load_database_access(self, snapshot_id: str) -> DatabaseAccessGraph:
+        """Read persisted database access facts, tables, bindings, and datastores."""
+        return self._database_writer.load_database_access(snapshot_id)
+
+    def query_component_table_access(
+        self,
+        snapshot_id: str,
+        *,
+        repo_id: str | None = None,
+        datastore_kind: str | None = None,
+        access_kinds: Sequence[DatabaseAccessKind] | None = None,
+        table_canonical_name: str | None = None,
+        resolved_only: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Query database table access paths connected to component and symbol observations."""
+        return self._database_writer.query_component_table_access(
+            snapshot_id,
+            repo_id=repo_id,
+            datastore_kind=datastore_kind,
+            access_kinds=access_kinds,
+            table_canonical_name=table_canonical_name,
+            resolved_only=resolved_only,
+        )
 
     def associate_persisted_snapshot(
         self,
@@ -168,6 +203,7 @@ class Neo4jPersistenceWriter:
         relationships: list[dict[str, Any]],
         context_payload: dict[str, Any],
     ) -> None:
+        delete_snapshot_database_facts(tx, snapshot_id)
         delete_snapshot_context(tx, snapshot_id)
         delete_snapshot_observations(tx, snapshot_id)
         write_snapshot_observations(tx, snapshot_id, grouped, relationships)

@@ -28,6 +28,7 @@ include:
   - .java
   - .xml
   - .properties
+  - .env
   - .sql
   - .conf
   - .yaml

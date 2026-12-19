@@ -20,6 +20,7 @@
 - [arc42 rendering research](research-arc42-view-rendering-options/arc42-view-rendering.md) includes the historical Mermaid, LikeC4 and Structurizr experiment.
 - [SBOM design research](SBOM/README.md) records the Sprint 02 stack options and their planned component inventories.
 - [Code analysis tool research](research-existing-code-analysis-and-code-to-graph-tooling/tool-evaluation.md) records the extractor evaluation.
+- [Initial graph schema](graph-schema/initial-graph-schema.md) and [database access extraction](graph-schema/database-access-extraction.md) document the persisted Neo4j context and database access subgraphs, extraction rules, and limitations.
 - [Initial graph schema research](graph-schema/initial-schema-research.md) records early decisions about the graph model.
 - [Sprint 02 architecture sources](architecture/) include the Mermaid diagrams used for the software architecture deliverable.
 
