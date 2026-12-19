@@ -298,6 +298,38 @@ describe('ChatInterface', () => {
     act(() => root.unmount());
   });
 
+  it('links the selected node to the Neo4j Browser only for a configured http(s) URL', async () => {
+    const browserUrl = 'http://localhost:7474/browser/?dbms=neo4j%3A%2F%2Fneo4j%40localhost%3A7687&cmd=edit&arg=MATCH';
+    mockRelationshipChat()
+      .mockResolvedValueOnce(Response.json({ symbol: resource, neighbors: [], graphBrowserUrl: browserUrl }))
+      .mockResolvedValueOnce(Response.json({ symbol: method, neighbors: [], graphBrowserUrl: 'javascript:alert(1)' }));
+
+    const { container, root } = renderChat('step-01-to-step-05');
+    await act(async () => enterQuery(container, 'Which catalog symbols are related?'));
+    const [first, second] = evidenceLinks(container).map((link) => buttonWithText(link.parentElement!, 'View Graph Node'));
+
+    await act(async () => first.click());
+    const sidebar = relationshipSidebar(container);
+    const link = sidebar.querySelector('a');
+    expect(link?.textContent).toContain(`Open ${resource.name} in Neo4j Browser`);
+    expect(link?.getAttribute('href')).toBe(browserUrl);
+    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+
+    // A click reuses one named Browser tab, so the Neo4j login survives.
+    const browserTab = { focus: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(browserTab as unknown as Window);
+    act(() => link!.click());
+    expect(openSpy).toHaveBeenCalledWith(browserUrl, 'sunsettracker-neo4j-browser');
+    expect(browserTab.focus).toHaveBeenCalled();
+    openSpy.mockRestore();
+
+    await act(async () => second.click());
+    expect(sidebar.textContent).toContain(method.name);
+    expect(sidebar.querySelector('a')).toBeNull();
+    act(() => root.unmount());
+  });
+
   it('keeps the symbol visible for missing, failed, and empty lookups and recovers on Retry', async () => {
     const fetchSpy = mockRelationshipChat()
       .mockResolvedValueOnce(Response.json({

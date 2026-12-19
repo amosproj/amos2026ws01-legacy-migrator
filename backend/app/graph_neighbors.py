@@ -83,8 +83,12 @@ class Neighbor(BaseModel):
 
 
 class ObservationNeighbors(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
     symbol: SymbolSummary
     neighbors: list[Neighbor]
+    # Set only when NEO4J_BROWSER_URL is configured (#213).
+    graph_browser_url: str | None = None
 
 
 def summarize_symbol(

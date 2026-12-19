@@ -369,6 +369,36 @@ def test_graph_neighbors_group_distinct_types_and_directions(
     }
 
 
+def test_graph_neighbors_link_to_the_neo4j_browser_only_when_configured(
+    catalog_observation: SymbolObservationFact, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selected = catalog_observation
+    _stub_neighbor_read(
+        monkeypatch,
+        {
+            (selected.snapshot_id, selected.observation_id): _neighborhood(
+                selected.snapshot_id, [selected]
+            )
+        },
+    )
+    url = _neighbors_url(selected.snapshot_id, selected.observation_id)
+
+    monkeypatch.delenv("NEO4J_BROWSER_URL", raising=False)
+    with TestClient(app) as client:
+        unconfigured = client.get(url).json()
+    monkeypatch.setenv(
+        "NEO4J_BROWSER_URL", "http://localhost:7474/browser/?dbms=neo4j://neo4j@localhost:7687"
+    )
+    with TestClient(app) as client:
+        configured = client.get(url).json()
+
+    assert "graphBrowserUrl" not in unconfigured
+    link = configured["graphBrowserUrl"]
+    assert link.startswith("http://localhost:7474/browser/?dbms=neo4j%3A%2F%2Fneo4j%40localhost")
+    assert "cmd=edit" in link
+    assert selected.observation_id in link
+
+
 def test_graph_neighbors_follow_an_earlier_citation_with_a_different_chat_snapshot(
     catalog_observation: SymbolObservationFact, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

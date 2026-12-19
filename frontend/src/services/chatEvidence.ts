@@ -105,5 +105,17 @@ export function readNeighbors(payload: unknown) {
     if (!neighbor) throw new Error(invalid);
     return { symbol: neighbor, relationships: item.relationships };
   });
-  return { symbol, neighbors };
+  const graphBrowserUrl = readHttpUrl(payload.graphBrowserUrl);
+  return graphBrowserUrl ? { symbol, neighbors, graphBrowserUrl } : { symbol, neighbors };
+}
+
+/** Accept only http(s) links so a configured URL can never inject another scheme. */
+function readHttpUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'http:' || protocol === 'https:' ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
