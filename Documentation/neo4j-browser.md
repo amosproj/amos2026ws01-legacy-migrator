@@ -7,10 +7,14 @@ the persisted graph while the in-app graph view (#213) does not exist yet.
 ## Open a node from the chat
 
 In the chat, choose **View Graph Node** on a source card. When the backend has
-`NEO4J_BROWSER_URL` set, the sidebar shows **Open in Neo4j Browser**. The link
-opens the Browser with the connection and a read-only query for the selected
+`NEO4J_BROWSER_URL` set, the sidebar shows **Open <node> in Neo4j Browser**. The
+link opens the Browser with the connection and a read-only query for the selected
 node and its direct neighbors prefilled. Sign in with the Neo4j credentials of
-the stack and run the query.
+the stack and run the query with **Run** or Ctrl+Enter. The Browser accepts only
+`edit`, `param` and `params` as URL commands, so a link cannot run a query by itself.
+
+Later links reuse the same Browser tab, so you sign in once per tab. Ctrl-click
+or middle-click opens an additional tab, which needs its own sign-in.
 
 `docker-compose.yml` sets `NEO4J_BROWSER_URL` to
 `http://localhost:${NEO4J_HTTP_PORT:-7474}/browser/?dbms=neo4j://neo4j@localhost:${NEO4J_PORT:-7687}`.

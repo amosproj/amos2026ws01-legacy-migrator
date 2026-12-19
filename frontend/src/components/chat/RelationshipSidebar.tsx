@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import { ArrowDownLeft, ArrowLeft, ArrowUpRight, ExternalLink, X } from 'lucide-react';
 import type { SymbolNeighbor, SymbolSummary } from '../../types/chat';
 
@@ -16,6 +17,23 @@ interface RelationshipSidebarProps {
   onClose: () => void;
 }
 
+const GRAPH_BROWSER_TARGET = 'sunsettracker-neo4j-browser';
+
+/**
+ * Open the link in one reused Neo4j Browser tab so its database login survives.
+ * Chrome finds a named tab again only while this page stays its opener: with
+ * `noopener`, or after clearing `tab.opener`, every click opens a new tab with a
+ * new login. The Browser is part of the same local stack, so keeping the opener
+ * is acceptable here.
+ */
+function openInGraphBrowser(event: MouseEvent<HTMLAnchorElement>, url: string) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const tab = window.open(url, GRAPH_BROWSER_TARGET);
+  if (!tab) return; // Pop-up blocked: let the anchor open a new tab instead.
+  event.preventDefault();
+  tab.focus();
+}
+
 const edgeSections = [
   { direction: 'incoming', title: 'Incoming', Icon: ArrowDownLeft },
   { direction: 'outgoing', title: 'Outgoing', Icon: ArrowUpRight },
@@ -29,6 +47,7 @@ const sourceStatusLabels = {
 
 export function RelationshipSidebar({ symbol, stage, lookup, onSelect, onRetry, onBack, onClose }: RelationshipSidebarProps) {
   const repoId = symbol.sourceSpan?.repoId ?? symbol.repoId;
+  const graphBrowserUrl = lookup.status === 'ready' ? lookup.graphBrowserUrl : undefined;
 
   return (
     <aside aria-label="View Graph Node" className="shrink-0 max-h-[50%] overflow-y-auto border-t border-[#ebebeb] bg-white p-4 text-xs sm:max-h-none sm:w-80 sm:border-t-0 sm:border-l lg:w-88">
@@ -55,15 +74,16 @@ export function RelationshipSidebar({ symbol, stage, lookup, onSelect, onRetry, 
         {[symbol.kind, stage, sourceStatusLabels[symbol.sourceStatus]].filter(Boolean).join(' · ')}
       </p>
       {repoId && <p className="mt-1 break-all font-mono">{repoId}</p>}
-      {lookup.status === 'ready' && lookup.graphBrowserUrl && (
+      {graphBrowserUrl && (
         <a
-          href={lookup.graphBrowserUrl}
+          href={graphBrowserUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={(event) => openInGraphBrowser(event, graphBrowserUrl)}
           className="mt-2 inline-flex items-center gap-1 rounded border border-[#d4d4d4] px-2 py-1 hover:bg-[#f5f5f5]"
         >
           <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-          Open in Neo4j Browser
+          Open {symbol.name} in Neo4j Browser
         </a>
       )}
 

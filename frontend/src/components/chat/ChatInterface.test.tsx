@@ -311,10 +311,18 @@ describe('ChatInterface', () => {
     await act(async () => first.click());
     const sidebar = relationshipSidebar(container);
     const link = sidebar.querySelector('a');
-    expect(link?.textContent).toContain('Open in Neo4j Browser');
+    expect(link?.textContent).toContain(`Open ${resource.name} in Neo4j Browser`);
     expect(link?.getAttribute('href')).toBe(browserUrl);
     expect(link?.getAttribute('target')).toBe('_blank');
     expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+
+    // A click reuses one named Browser tab, so the Neo4j login survives.
+    const browserTab = { focus: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(browserTab as unknown as Window);
+    act(() => link!.click());
+    expect(openSpy).toHaveBeenCalledWith(browserUrl, 'sunsettracker-neo4j-browser');
+    expect(browserTab.focus).toHaveBeenCalled();
+    openSpy.mockRestore();
 
     await act(async () => second.click());
     expect(sidebar.textContent).toContain(method.name);

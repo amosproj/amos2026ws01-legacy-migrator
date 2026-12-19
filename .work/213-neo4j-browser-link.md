@@ -77,7 +77,7 @@ edges (#181–#184), stage comparison (#161).
 
 ## Current state
 
-Status: implemented and verified locally; not pushed
+Status: implemented and verified locally, including tab reuse; not pushed
 Next step: industry partner decides whether to propose it to the team (comment on #213, then draft PR into develop)
 Blockers: none
 
@@ -98,6 +98,9 @@ Blockers: none
 - 2026-12-18 – The backend returns the complete link in the neighbours response instead of the frontend building it – the Browser and Bolt addresses depend on the deployment, and the published frontend image has no runtime configuration; the Cypher query is unit-tested in Python. Rejected: a separate config endpoint (extra request), deriving the URL from `window.location` (wrong for changed ports and for the tester stack).
 - 2026-12-18 – Link only when `NEO4J_BROWSER_URL` is an http(s) URL; the frontend also accepts only http(s) – a configured value must never inject another URL scheme into an `href`.
 - 2026-12-18 – Port 7474 bound to `127.0.0.1` – the Browser is a local inspection tool; Bolt on 7687 is already published by the development stack.
+- 2026-12-19 – The link names the node ("Open ProductResource in Neo4j Browser") – in a test the partner opened CategoryResource repeatedly because the second source card was below the fold; the label shows which node opens.
+- 2026-12-19 – Reuse one named Browser tab via `window.open(url, 'sunsettracker-neo4j-browser')` and keep the opener – each new tab needs a new Neo4j sign-in. Tested in Chrome: with `rel="noopener"` or after clearing `tab.opener`, the named lookup fails and every click opens a new tab; after clearing the opener the app may not navigate the tab either (SecurityError). Keeping the opener lets the Browser page reach `window.opener`; acceptable because the Browser is served by the same local stack. Plain clicks only; modified clicks and blocked pop-ups fall back to the anchor (`_blank`, `noopener`).
+- 2026-12-19 – No auto-run – Neo4j Browser 2026.11 accepts only `edit`, `param` and `params` as URL commands (checked in its bundle), so the user still presses Run or Ctrl+Enter.
 - 2026-12-18 – Tester compose files unchanged – Docker Desktop keeps Neo4j on the internal network, so a link there could not connect.
 
 ## Validation log
@@ -109,6 +112,9 @@ Blockers: none
 - 2026-12-18 – repo root `docker compose -f docker-compose.yml config` with default, empty `NEO4J_BROWSER_URL` and `NEO4J_HTTP_PORT=17474` – URL and port follow the variables; empty value disables the link
 - 2026-12-18 – images built from this branch, `docker compose -f docker-compose.yml -f docker-compose.local-reference.yml up -d`, UI ingestion of step-06 (754 entities, 1890 relationships), chat "Where is ProductResource defined?", View Graph Node, Open in Neo4j Browser – Browser opens with connection and query prefilled; after sign-in the query shows ProductResource with 11 neighbours – LLM via an OpenAI-compatible gateway; local reference checkout instead of SSH
 - 2026-12-18 – every example query in `Documentation/neo4j-browser.md` run against the step-06 graph with `cypher-shell` – all return rows except the cross-repository query, which is empty as documented
+
+- 2026-12-19 – `frontend/` in `node:22`: lint, typecheck, `npm test` – clean, 101 passed (new assertions for label, named tab and `window.open`)
+- 2026-12-19 – rebuilt frontend image, Chrome: question "Where are the Product and Category endpoints…", View Graph Node on CategoryResource, open link, sign in; View Graph Node on ProductResource, open link – no new tab; the existing tab shows the ProductResource query and stays signed in as `neo4j`
 
 ## Noticed, out of scope
 
