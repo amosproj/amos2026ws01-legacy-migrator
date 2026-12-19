@@ -33,6 +33,7 @@ from migration_assistant import api as migration_api
 from shared_contracts.records import SnapshotIdentity
 
 from .comparison_source import ComparisonSourceUnavailable, load_stage_for
+from .graph_browser import browser_link, configured_browser_url
 from .graph_fragments import resolve_question_evidence
 from .graph_neighbors import ObservationNeighbors, describe_neighbors, summarize_symbol
 from .ingestion import (
@@ -334,6 +335,8 @@ def observation_neighbors(snapshot_id: str, observation_id: str) -> ObservationN
                 "message": "The symbol was not found in the requested graph snapshot.",
             },
         )
+    if base_url := configured_browser_url():
+        neighbors.graph_browser_url = browser_link(base_url, snapshot_id, observation_id)
     return neighbors
 
 

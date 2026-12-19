@@ -1,9 +1,9 @@
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, ExternalLink, X } from 'lucide-react';
 import type { SymbolNeighbor, SymbolSummary } from '../../types/chat';
 
 export type RelationshipLookup =
   | { status: 'loading' }
-  | { status: 'ready'; neighbors: SymbolNeighbor[] }
+  | { status: 'ready'; neighbors: SymbolNeighbor[]; graphBrowserUrl?: string }
   | { status: 'missing' | 'failed'; message: string };
 
 interface RelationshipSidebarProps {
@@ -55,6 +55,17 @@ export function RelationshipSidebar({ symbol, stage, lookup, onSelect, onRetry, 
         {[symbol.kind, stage, sourceStatusLabels[symbol.sourceStatus]].filter(Boolean).join(' · ')}
       </p>
       {repoId && <p className="mt-1 break-all font-mono">{repoId}</p>}
+      {lookup.status === 'ready' && lookup.graphBrowserUrl && (
+        <a
+          href={lookup.graphBrowserUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-2 inline-flex items-center gap-1 rounded border border-[#d4d4d4] px-2 py-1 hover:bg-[#f5f5f5]"
+        >
+          <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+          Open in Neo4j Browser
+        </a>
+      )}
 
       <div className="mt-4 border-t border-[#ebebeb] pt-3">
         <h3 className="mb-2 font-semibold">Relationships</h3>

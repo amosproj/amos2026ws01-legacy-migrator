@@ -35,6 +35,8 @@ services:
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-600}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      # Link target for "Open in Neo4j Browser" (#213). Set it to an empty value to hide the link.
+      NEO4J_BROWSER_URL: ${NEO4J_BROWSER_URL-http://localhost:${NEO4J_HTTP_PORT:-7474}/browser/?dbms=neo4j://neo4j@localhost:${NEO4J_PORT:-7687}}
       GRAPH_RUN_DIR: /graph-run/current
       INGESTION_SOURCE: ssh://git@github.com/legacy-modernization-example/legacy-example-stages
       INGESTION_WORKSPACE: /reference-workspace
@@ -70,6 +72,8 @@ services:
     image: neo4j:2026.10.2
     ports:
       - "${NEO4J_PORT:-7687}:7687"
+      # Neo4j Browser, reachable from this machine only.
+      - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474"
     volumes:
       - neo4j-data:/data
     environment:

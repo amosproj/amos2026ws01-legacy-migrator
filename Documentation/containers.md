@@ -176,6 +176,12 @@ mounting runs, make them readable, for example
 Unreadable runs are answered with state `insufficient_data` and a problem such
 as `step-05: cannot read saved run (permission denied)`.
 
+## Inspect the graph
+
+The development stack publishes the Neo4j Browser on `127.0.0.1:7474`. See
+[Inspect the graph in the Neo4j Browser](neo4j-browser.md) for the link from
+the chat and example queries.
+
 ## Published images
 
 | Image | Build context |

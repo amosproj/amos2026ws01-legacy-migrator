@@ -68,6 +68,7 @@ Backend callers pass a reader for the selected snapshot to `app.symbol_query.que
 | `LLM_API_KEY` | *(empty)* | API key for external providers; may stay empty for local servers |
 | `LLM_TIMEOUT_SECONDS` | `600` | Request timeout for LLM calls (local CPU inference can be slow) |
 | `LLM_EXTRA_BODY` | *(empty)* | JSON object merged into every completion request for server/model-specific fields, e.g. `{"think": false}` to disable reasoning on thinking models |
+| `NEO4J_BROWSER_URL` | *(unset → no link)* | Neo4j Browser URL for the **Open in Neo4j Browser** link in the relationship sidebar, optionally with a `dbms` parameter. Must be reachable from the user's web browser. Compose sets it for the development stack, see [Neo4j Browser](../Documentation/neo4j-browser.md). |
 | `SOURCE_LOAD_RESULT` | *(unset)* | Path to the `sources.jsonl` from an ingestion run, loaded at API startup |
 | `GRAPH_RUN_DIR` | *(unset)* | Directory of per-stage pointers to completed ingestion runs, or a single existing run with `snapshot-identity.json` and `sources.jsonl`. Takes precedence over `SOURCE_LOAD_RESULT`. UI ingestion publishes here after Neo4j persistence, without modifying previous run files. |
 | `COMPARISON_RUNS_DIR` | *(unset → 503)* | Folder of saved ingestion runs for `POST /api/comparison`, laid out as `<dir>/<stage>/<run>/`. Compose sets it to `/app/compare`. |

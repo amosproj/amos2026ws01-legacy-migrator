@@ -50,7 +50,11 @@ export function useRelationshipSidebar(comparisonId: string) {
       if (controller.signal.aborted) return;
       setState((previous) => ({
         ...previous,
-        selection: { symbol: result.symbol, stage, lookup: { status: 'ready', neighbors: result.neighbors } },
+        selection: {
+          symbol: result.symbol,
+          stage,
+          lookup: { status: 'ready', neighbors: result.neighbors, graphBrowserUrl: result.graphBrowserUrl },
+        },
       }));
     } catch (error) {
       if (controller.signal.aborted) return;
