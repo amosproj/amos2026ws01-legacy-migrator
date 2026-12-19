@@ -96,11 +96,12 @@ Blockers: none
 ## Decisions
 
 <!-- Date – decision – why. Include options you rejected if a later agent might retry them. -->
-- 2026-12-19 – Cytoscape.js instead of Mermaid for the graph – the graph needs click-to-select, zoom and drag; Mermaid draws static diagrams and re-lays out on every change. Cytoscape.js (MIT) is already in the bundle as a Mermaid dependency, so the direct dependency only raises its version (3.34.4 → 3.35.1, one copy). Rejected: Sigma.js (WebGL, only needed for thousands of nodes), react-force-graph (little layout control), neovis.js (queries Neo4j from the browser with database credentials, last release 2023), Neo4j NVL (own licence, unclear), React Flow (no graph layout).
+- 2026-12-19 – Cytoscape.js instead of Mermaid for the graph – the graph needs click-to-select, zoom and drag; Mermaid draws static diagrams and re-lays out on every change. Cytoscape.js (MIT) is already in the bundle as a Mermaid dependency (3.34.4). Rejected: Sigma.js (WebGL, only needed for thousands of nodes), react-force-graph (little layout control), neovis.js (queries Neo4j from the browser with database credentials, last release 2023), Neo4j NVL (own licence, unclear), React Flow (no graph layout).
 - 2026-12-19 – Cytoscape is loaded with a dynamic `import()` – the chat does not load it until a graph is shown; Vite puts it in its own chunk, which Mermaid shares.
 - 2026-12-19 – The list stays the default view, the graph is a switch – keeps today's behaviour and tests, and the list remains the accessible alternative to the canvas.
 - 2026-12-19 – Edge labels use the relationship type (`calls`, `declares member`), not the direction-specific label (`Called by`) – an edge is drawn from source to target, so the type reads correctly along the arrow.
 - 2026-12-19 – Concentric layout with `minNodeSpacing: 100` and a start zoom of at most 1.5 – with less spacing, labels of neighbouring nodes overlapped (checked in Chrome with ProductResource, 13 neighbours, and ProductResource.java, 30 neighbours).
+- 2026-12-19 – Direct dependency `cytoscape` ^3.34.4, resolved to the 3.34.4 that Mermaid already pulls in – the committed `sbom.spdx.json` and `THIRD_PARTY_NOTICES.md` already list exactly this version, so no SBOM regeneration is needed. A first version raised it to 3.35.1, which would have made both files outdated.
 - 2026-12-19 – The pure mapping lives in `egoGraphElements.ts`, not `egoGraph.ts` – next to `EgoGraph.tsx`, a name that differs only in case resolves to the wrong file on case-insensitive file systems (Windows, macOS default).
 
 ## Validation log
@@ -108,6 +109,7 @@ Blockers: none
 <!-- Date – working directory and exact command – result – notes (mocks, skipped checks, services running). -->
 - 2026-12-19 – `frontend/`, `npx vitest run src/components/chat` (node:22 container) – 20 passed; existing `ChatInterface.test.tsx` (10) unchanged and green; new `RelationshipSidebar.test.tsx` mocks `cytoscape`.
 - 2026-12-19 – `frontend/`, `npm run lint`, `npm run typecheck`, `npx vitest run`, `npm run build` (node:22 container) – clean; 108 tests passed; build ok. The build warning about chunks over 500 kB comes from Mermaid's `elk` chunk and exists on `develop` too.
+- 2026-12-19 – `frontend/`, `npm ci`, lint, typecheck, `npx vitest run`, build after pinning cytoscape to the SBOM version (node:22 container) – clean; 108 tests passed; `npm ls cytoscape` shows one copy, 3.34.4.
 - 2026-12-19 – End-to-end: images built from this branch (`docker compose ... -f docker-compose.local-reference.yml up -d --build backend frontend`; for the stage list also export `SUNSETTRACKER_UID="$(id -u)" SUNSETTRACKER_GID="$(id -g)"`), step-06 ingested, Chrome – "Where is ProductResource defined?", View Graph Node, Graph: ProductResource with 13 neighbours; Enlarge graph opens the dialog; clicking ProductResource.java selects it (30 neighbours); Back returns. Labels readable after the spacing change.
 
 ## Noticed, out of scope

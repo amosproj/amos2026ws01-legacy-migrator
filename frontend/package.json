@@ -14,7 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "cytoscape": "^3.35.1",
+    "cytoscape": "^3.34.4",
     "lucide-react": "^1.66.0",
     "mermaid": "^12.2.0",
     "react": "^19.3.1",
