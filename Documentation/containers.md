@@ -149,32 +149,17 @@ docker build --platform linux/amd64 -t sunsettracker-frontend:local frontend
 Select those two images with `SUNSETTRACKER_BACKEND_IMAGE` and
 `SUNSETTRACKER_FRONTEND_IMAGE` as described in the [tester setup](../SETUP.md).
 
-### Saved runs for the stage comparison
+### Neo4j login and the stage comparison
 
-Both Compose files (`docker-compose.yml` and `docker-compose.tester.yml`) mount
-saved ingestion runs read-only into the backend at `/app/compare` and set
-`COMPARISON_RUNS_DIR=/app/compare`. The host folder defaults to
-`./backend/comparison-runs`. That folder is tracked in Git and contains only a
-README ([`backend/comparison-runs/README.md`](../backend/comparison-runs/README.md)),
-so it exists in every checkout. Choose another one with
-`COMPARISON_RUNS_HOST_DIR`, for example in `.env`. To use the local runs of
-the ingestion pipeline, set
-`COMPARISON_RUNS_HOST_DIR=./backend/code-ingestion-pipeline/.cache/compare`.
-The expected layout is `<dir>/<stage>/<run>/`, such as
-`step-05/20261128T122354Z-4ub8fsl1/`. The backend picks the newest run per
-stage.
-
-Without saved runs for a stage, `POST /api/comparison` answers with state
-`insufficient_data`; the rest of the app works as before. If a custom host
-folder does not exist, Docker creates it empty. This mount is interim: it goes
-away once the comparison reads from Neo4j (#159, PR #196).
-
-The saved runs must be readable by `SUNSETTRACKER_UID` (default `10001`).
-The ingestion creates each run folder with mode `700`; before
-mounting runs, make them readable, for example
-`chmod -R o+rX <runs dir>` with the folder from `COMPARISON_RUNS_HOST_DIR`.
-Unreadable runs are answered with state `insufficient_data` and a problem such
-as `step-05: cannot read saved run (permission denied)`.
+The backend reads the stages for `POST /api/comparison` from the `neo4j`
+service (see [stage-comparison.md](stage-comparison.md#data-source-in-the-app)).
+Both Compose files give the Neo4j container (`NEO4J_AUTH`) and the backend
+(`NEO4J_USER`, `NEO4J_PASSWORD`) the same login from one variable,
+`NEO4J_PASSWORD` (default `change-this`; the user is always `neo4j`). Keep the
+default for now: the ingestion and the chat still connect with that fixed
+login. A stage that has not been ingested yet is answered with state
+`insufficient_data`; if Neo4j is not reachable, the comparison answers `503`
+and the rest of the app works as before.
 
 ## Published images
 

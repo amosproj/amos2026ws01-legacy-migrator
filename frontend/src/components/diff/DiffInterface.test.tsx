@@ -194,16 +194,17 @@ describe('DiffInterface', () => {
     act(() => root.unmount());
   });
 
-  it('explains a 503 as missing comparison data and shows other HTTP errors with their detail', async () => {
+  it('explains a 503 as an unavailable graph database and shows other HTTP errors with their detail', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(jsonResponse({ detail: 'COMPARISON_RUNS_DIR is not set' }, 503));
+      .mockResolvedValueOnce(jsonResponse({ detail: 'The graph database is not reachable; the stage comparison is unavailable.' }, 503));
     const { container, root } = renderDiffInterface();
 
     await clickCompare(container);
     let alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain('Comparison data is not configured on the server (HTTP 503)');
-    expect(alert?.textContent).toContain('COMPARISON_RUNS_DIR is not set');
+    expect(alert?.textContent).toContain('The stage comparison is unavailable (HTTP 503)');
+    expect(alert?.textContent).toContain('check the Neo4j connection');
+    expect(alert?.textContent).toContain('Details: The graph database is not reachable; the stage comparison is unavailable.');
 
     fetchSpy.mockResolvedValueOnce(jsonResponse({ detail: 'Internal error' }, 500));
     await clickCompare(container);

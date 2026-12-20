@@ -73,7 +73,6 @@ Backend callers pass a reader for the selected snapshot to `app.symbol_query.que
 | `NEO4J_URI` | `bolt://localhost:7687` | Neo4j Bolt URI for ingestion, chat evidence and `POST /api/comparison` |
 | `NEO4J_USER` | *(unset → 503)* | Neo4j user for `POST /api/comparison` |
 | `NEO4J_PASSWORD` | *(unset → 503)* | Neo4j password for `POST /api/comparison`; there is no built-in default |
-| `COMPARISON_RUNS_HOST_DIR` | `./backend/comparison-runs` | Compose only: host folder mounted read-only at `/app/compare` in the backend container. The default folder is tracked and empty apart from its README. |
 
 `POST /api/comparison` reads each stage from Neo4j, read-only: the snapshot
 that `(:Stage {step_id})-[:SELECTS_SNAPSHOT]->` selects (the newest ingestion

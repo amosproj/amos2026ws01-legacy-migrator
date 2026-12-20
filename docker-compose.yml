@@ -35,6 +35,9 @@ services:
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-600}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      # Same login as the neo4j service below (NEO4J_AUTH): both read NEO4J_PASSWORD.
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-change-this}
       GRAPH_RUN_DIR: /graph-run/current
       INGESTION_SOURCE: ssh://git@github.com/legacy-modernization-example/legacy-example-stages
       INGESTION_WORKSPACE: /reference-workspace
@@ -45,9 +48,6 @@ services:
         -o UserKnownHostsFile=/app/code-ingestion-pipeline/config/github_known_hosts
       SUNSETTRACKER_UID: "${SUNSETTRACKER_UID:-10001}"
       SUNSETTRACKER_GID: "${SUNSETTRACKER_GID:-10001}"
-      # Saved ingestion runs for POST /api/comparison, laid out as <stage>/<run>/.
-      # Interim until the comparison reads from Neo4j (#159).
-      COMPARISON_RUNS_DIR: /app/compare
     depends_on:
       volume-init:
         condition: service_completed_successfully
@@ -56,7 +56,6 @@ services:
       - reference-checkout:/reference-workspace
       # /dev/null keeps the stack startable without an agent; the stage list then names the gap.
       - "${SUNSETTRACKER_SSH_AUTH_SOCK:-/dev/null}:/run/reference-ssh-agent:ro"
-      - ${COMPARISON_RUNS_HOST_DIR:-./backend/comparison-runs}:/app/compare:ro
     restart: unless-stopped
 
   frontend:
@@ -73,10 +72,10 @@ services:
     volumes:
       - neo4j-data:/data
     environment:
-      # Hard coded password "change-this" for now
-      # Done this way to keep build process simple for mid-project release
-      # Will have to be changed to .env or something later
-      NEO4J_AUTH: "neo4j/change-this"
+      # One source for the login: the backend gets the same user and NEO4J_PASSWORD.
+      # The default "change-this" is still required by the ingestion and chat,
+      # which connect with a fixed login (migration_assistant/api.py).
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-change-this}"
     restart: unless-stopped
 
 volumes:

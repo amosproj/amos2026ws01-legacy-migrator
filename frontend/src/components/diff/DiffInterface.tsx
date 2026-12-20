@@ -94,7 +94,7 @@ const CATEGORY_LABELS: Record<FileCategory, string> = {
 };
 
 const SERVICE_UNAVAILABLE_MESSAGE =
-  'Comparison data is not configured on the server (HTTP 503). Ask an administrator to provide the analyzed stage runs.';
+  'The stage comparison is unavailable (HTTP 503): the server cannot read the analyzed stages from the graph database. Ask an administrator to check the Neo4j connection.';
 
 type RequestState =
   | { status: 'loading' }
