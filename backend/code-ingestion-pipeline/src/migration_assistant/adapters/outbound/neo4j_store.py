@@ -139,7 +139,9 @@ class Neo4jGraphStore:
             return session.execute_write(work, *args, **kwargs)
 
     def query_all(self, query: LiteralString, **params: Any) -> list[Any]:
-        records, _, _ = self.driver.execute_query(query, database_=self.database, **params)
+        records, _, _ = self.driver.execute_query(
+            query, database_=self.database, routing_="r", **params
+        )
         return list(records)
 
     def query_one(self, query: LiteralString, **params: Any) -> Any | None:

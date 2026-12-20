@@ -1,5 +1,6 @@
-import { QueryRequest, QueryResponse, SourceEvidence } from '../types/chat';
-import { apiUrl, fetchBackend, isRecord } from './http';
+import type { QueryRequest, QueryResponse, SourceEvidence } from '../types/chat';
+import { evidenceKey, readEvidence, readNeighbors } from './chatEvidence';
+import { apiUrl, fetchBackend, fetchJson, isRecord } from './http';
 import { INITIAL_SUGGESTIONS } from './mockData';
 
 export interface HealthStatus {
@@ -41,50 +42,9 @@ export async function checkBackendHealth(): Promise<HealthStatus> {
   };
 }
 
-function readEvidence(text: string): SourceEvidence[] {
-  const fragments: unknown = JSON.parse(text);
-  if (!Array.isArray(fragments)) return [];
-
-  const byUrl = new Map<string, SourceEvidence>();
-  for (const item of fragments) {
-    if (!isRecord(item) || !isRecord(item.position)) continue;
-    const { position, githubUrl, fragment } = item;
-    if (
-      typeof githubUrl !== 'string' || typeof fragment !== 'string' ||
-      typeof position.repoId !== 'string' || !position.repoId ||
-      typeof position.path !== 'string' || !position.path ||
-      typeof position.commitSha !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(position.commitSha) ||
-      typeof position.startLine !== 'number' || !Number.isSafeInteger(position.startLine) || position.startLine < 1 ||
-      typeof position.endLine !== 'number' || !Number.isSafeInteger(position.endLine) || position.endLine < position.startLine
-    ) continue;
-
-    try {
-      const url = new URL(githubUrl);
-      const [, owner, ...file] = decodeURIComponent(url.pathname).split('/');
-      const expectedFile = `${position.repoId}/blob/${position.commitSha}/${position.path}`;
-      const start = `#L${position.startLine}`;
-      const range = `${start}-L${position.endLine}`;
-      if (
-        url.origin !== 'https://github.com' || url.username || url.password || !owner ||
-        file.join('/') !== expectedFile ||
-        (url.hash !== range && !(position.startLine === position.endLine && url.hash === start))
-      ) continue;
-      byUrl.set(url.href, {
-        position: {
-          repoId: position.repoId,
-          path: position.path,
-          commitSha: position.commitSha,
-          startLine: position.startLine,
-          endLine: position.endLine,
-        },
-        githubUrl: url.href,
-        fragment,
-      });
-    } catch {
-      // A malformed source link is not evidence the reader can open.
-    }
-  }
-  return [...byUrl.values()];
+export function getSymbolNeighbors(snapshotId: string, observationId: string, signal: AbortSignal) {
+  const path = `graph/snapshots/${encodeURIComponent(snapshotId)}/observations/${encodeURIComponent(observationId)}/neighbors`;
+  return fetchJson(path, readNeighbors, { signal });
 }
 
 function parseStreamEvent(line: string): { type: string; text: string } {
@@ -136,7 +96,7 @@ export async function submitMigrationQuery(
   let answer = '';
   let thinking = '';
   let buffer = '';
-  let evidence: SourceEvidence[] = [];
+  const evidence = new Map<string, SourceEvidence>();
 
   const handleLine = (line: string) => {
     if (!line.trim()) return;
@@ -148,7 +108,7 @@ export async function submitMigrationQuery(
       thinking += event.text;
       callbacks.onThinking(event.text);
     } else if (event.type === 'evidence') {
-      evidence = readEvidence(event.text);
+      for (const entry of readEvidence(event.text)) evidence.set(evidenceKey(entry), entry);
     } else if (event.type === 'error') {
       throw new Error(event.text);
     }
@@ -189,7 +149,7 @@ export async function submitMigrationQuery(
   return {
     answer,
     thinking: thinking || undefined,
-    evidence,
+    evidence: [...evidence.values()],
     stepId,
     executionTimeMs: elapsed,
     suggestedNextQueries: INITIAL_SUGGESTIONS,

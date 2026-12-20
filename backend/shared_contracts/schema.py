@@ -35,6 +35,7 @@ from shared_contracts.records import (
     UnresolvedSymbolObservationRecord,
     VectorDocumentRecord,
 )
+from shared_contracts.route_transitions import RouteTransition
 
 ProjectContractPayload = (
     SnapshotIdentity
@@ -58,6 +59,7 @@ ProjectContractPayload = (
     | VectorDocumentRecord
     | CompareRequest
     | ComparisonResult
+    | RouteTransition
 )
 
 ProjectContract = Annotated[

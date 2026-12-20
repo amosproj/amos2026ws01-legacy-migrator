@@ -572,6 +572,43 @@
       "title": "ComponentMigrationStatus",
       "type": "object"
     },
+    "ConfiguredRouteTarget": {
+      "additionalProperties": false,
+      "description": "A target resolved from the active wiring in a stage, not handler code alone.",
+      "properties": {
+        "stepId": {
+          "minLength": 1,
+          "title": "Stepid",
+          "type": "string"
+        },
+        "route": {
+          "minLength": 1,
+          "title": "Route",
+          "type": "string"
+        },
+        "component": {
+          "minLength": 1,
+          "title": "Component",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/RouteEvidence"
+          },
+          "minItems": 1,
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "stepId",
+        "route",
+        "component",
+        "evidence"
+      ],
+      "title": "ConfiguredRouteTarget",
+      "type": "object"
+    },
     "CoupledComponent": {
       "description": "Coupling relationship between two components across migration boundaries.",
       "properties": {
@@ -2020,6 +2057,85 @@
       "title": "RelationshipType",
       "type": "string"
     },
+    "RouteEvidence": {
+      "additionalProperties": false,
+      "description": "One source range and the part it plays in resolving a route target.",
+      "properties": {
+        "role": {
+          "enum": [
+            "launch_script",
+            "build_mapping",
+            "compose_service",
+            "proxy_config",
+            "proxy_upstream",
+            "proxy_route",
+            "route_handler"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "sourceSpan": {
+          "$ref": "#/$defs/SourceSpan"
+        }
+      },
+      "required": [
+        "role",
+        "sourceSpan"
+      ],
+      "title": "RouteEvidence",
+      "type": "object"
+    },
+    "RouteTransition": {
+      "additionalProperties": false,
+      "description": "A route-level result; it makes no claim that a component was decommissioned.",
+      "properties": {
+        "route": {
+          "title": "Route",
+          "type": "string"
+        },
+        "earlierStep": {
+          "title": "Earlierstep",
+          "type": "string"
+        },
+        "laterStep": {
+          "title": "Laterstep",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "unchanged",
+            "target_changed",
+            "unknown"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "earlierTargets": {
+          "items": {
+            "$ref": "#/$defs/ConfiguredRouteTarget"
+          },
+          "title": "Earliertargets",
+          "type": "array"
+        },
+        "laterTargets": {
+          "items": {
+            "$ref": "#/$defs/ConfiguredRouteTarget"
+          },
+          "title": "Latertargets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "route",
+        "earlierStep",
+        "laterStep",
+        "status",
+        "earlierTargets",
+        "laterTargets"
+      ],
+      "title": "RouteTransition",
+      "type": "object"
+    },
     "SnapshotIdentity": {
       "additionalProperties": false,
       "description": "The deterministic analysis ID and the inputs that produced it.",
@@ -2753,6 +2869,9 @@
     },
     {
       "$ref": "#/$defs/ComparisonResult"
+    },
+    {
+      "$ref": "#/$defs/RouteTransition"
     }
   ],
   "title": "Migration Assistant project contract",

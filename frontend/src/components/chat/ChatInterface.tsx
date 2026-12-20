@@ -5,11 +5,14 @@ import { usePreservedScroll } from '../../hooks/usePreservedScroll';
 import { submitMigrationQuery } from '../../services/api';
 import { getComparisonById } from '../../services/comparisons';
 import { INITIAL_SUGGESTIONS } from '../../services/mockData';
-import { ChatMessage as ChatMessageType } from '../../types/chat';
+import type { ChatMessage as ChatMessageType } from '../../types/chat';
 import type { MigrationComparison } from '../../types/comparison';
 import { ChatMessageList } from './ChatMessageList';
 import { ChatLoadingState } from './ChatLoadingState';
+import { RelationshipSidebar } from './RelationshipSidebar';
 import { SuggestedQueries } from './SuggestedQueries';
+import { IngestionControls } from './IngestionControls';
+import { useRelationshipSidebar } from './useRelationshipSidebar';
 
 interface ChatThreadState {
   messages: ChatMessageType[];
@@ -49,6 +52,8 @@ export const ChatInterface: React.FC = () => {
   const [threads, setThreads] = useState<Record<string, ChatThreadState>>(() => ({
     [comparison.id]: createInitialThread(comparison),
   }));
+  const sidebar = useRelationshipSidebar(comparison.id);
+  const { selection } = sidebar;
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortControllersRef = useRef<Record<string, AbortController | null>>({});
@@ -219,6 +224,7 @@ export const ChatInterface: React.FC = () => {
   };
 
   const clearChat = () => {
+    sidebar.close();
     const targetComparisonId = comparison.id;
     abortControllersRef.current[targetComparisonId]?.abort();
     abortControllersRef.current[targetComparisonId] = null;
@@ -268,22 +274,35 @@ export const ChatInterface: React.FC = () => {
           <span>Reset Session</span>
         </button>
       </div>
+      <IngestionControls initialStepId={comparison.target.stepId} />
 
-      {/* Messages Scroll Container */}
-      <div
-        ref={messagesScrollRef}
-        data-testid="chat-messages-scroll"
-        className="flex-1 overflow-y-auto px-6 py-4 space-y-2 bg-[#fafafa]"
-      >
-        <ChatMessageList messages={currentThread.messages} onToggleThinking={toggleThinking} />
+      <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+        <div
+          ref={messagesScrollRef}
+          data-testid="chat-messages-scroll"
+          className="min-w-0 flex-1 overflow-y-auto px-6 py-4 space-y-2 bg-[#fafafa]"
+        >
+          <ChatMessageList messages={currentThread.messages} onToggleThinking={toggleThinking} onExplore={sidebar.explore} />
 
-        {currentThread.isLoading && <ChatLoadingState />}
+          {currentThread.isLoading && <ChatLoadingState />}
 
-        {currentThread.error && (
-          <div className="flex items-center gap-2.5 p-3 bg-[#fef2f2] border border-[#fecaca] rounded-[6px] text-xs font-mono text-[#991b1b] my-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-[#dc2626]" />
-            <span>{currentThread.error}</span>
-          </div>
+          {currentThread.error && (
+            <div className="flex items-center gap-2.5 p-3 bg-[#fef2f2] border border-[#fecaca] rounded-[6px] text-xs font-mono text-[#991b1b] my-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#dc2626]" />
+              <span>{currentThread.error}</span>
+            </div>
+          )}
+        </div>
+        {selection && (
+          <RelationshipSidebar
+            symbol={selection.symbol}
+            stage={selection.stage}
+            lookup={selection.lookup}
+            onSelect={(symbol) => sidebar.select({ ...symbol, snapshotId: selection.symbol.snapshotId }, selection.stage)}
+            onRetry={sidebar.retry}
+            onBack={sidebar.back}
+            onClose={sidebar.close}
+          />
         )}
       </div>
 

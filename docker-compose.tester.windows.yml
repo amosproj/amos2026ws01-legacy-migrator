@@ -1,0 +1,56 @@
+# Docker Desktop cannot forward the Windows OpenSSH agent to Linux containers.
+services:
+  ssh-agent:
+    image: "${SUNSETTRACKER_BACKEND_IMAGE:-ghcr.io/amosproj/amos2026ws01-legacy-migrator-backend:${SUNSETTRACKER_IMAGE_TAG:-develop}}"
+    platform: linux/amd64
+    user: "0:0"
+    network_mode: none
+    environment:
+      SSH_AUTH_SOCK: /run/reference-ssh-agent/agent.sock
+      SUNSETTRACKER_UID: "${SUNSETTRACKER_UID:-10001}"
+      SUNSETTRACKER_GID: "${SUNSETTRACKER_GID:-10001}"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        rm -f "$$SSH_AUTH_SOCK"
+        chown "$$SUNSETTRACKER_UID:$$SUNSETTRACKER_GID" /run/reference-ssh-agent
+        chmod 700 /run/reference-ssh-agent
+        exec python -m app.container_entrypoint ssh-agent -D -a "$$SSH_AUTH_SOCK"
+    healthcheck:
+      test: [CMD-SHELL, 'test -S "$$SSH_AUTH_SOCK"']
+      interval: 1s
+      timeout: 2s
+      retries: 10
+    volumes:
+      - reference-ssh-agent:/run/reference-ssh-agent
+
+  ingestion:
+    environment:
+      SSH_AUTH_SOCK: /run/reference-ssh-agent/agent.sock
+    depends_on:
+      ssh-agent:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ ! -f /run/reference-ssh-key ] || ! ssh-add -q - < /run/reference-ssh-key; then
+          echo 'Could not load the GitHub SSH key. Set SUNSETTRACKER_SSH_KEY to the private key file. See SETUP.md.' >&2
+          exit 1
+        fi
+        exec python -m app.container_entrypoint python /tester/tester_ingest.py
+    volumes:
+      - reference-ssh-agent:/run/reference-ssh-agent:ro
+
+  backend:
+    environment:
+      SSH_AUTH_SOCK: /run/reference-ssh-agent/agent.sock
+    depends_on:
+      ssh-agent:
+        condition: service_healthy
+    volumes:
+      - reference-ssh-agent:/run/reference-ssh-agent:ro
+
+volumes:
+  reference-ssh-agent:

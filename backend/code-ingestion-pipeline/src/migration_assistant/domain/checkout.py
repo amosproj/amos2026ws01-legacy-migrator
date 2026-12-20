@@ -13,6 +13,10 @@ class CheckoutError(Exception):
     """The reference source could not be checked out."""
 
 
+class CheckoutTimeoutError(CheckoutError):
+    """A Git checkout operation exceeded its time limit."""
+
+
 class SourceNotFoundError(CheckoutError):
     """The configured local source is missing or not a Git repository."""
 

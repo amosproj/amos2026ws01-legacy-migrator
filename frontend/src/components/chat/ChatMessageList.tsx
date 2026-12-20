@@ -1,13 +1,14 @@
 import React from 'react';
-import { ChatMessage as ChatMessageType } from '../../types/chat';
+import type { ChatMessage as ChatMessageType, SourceEvidence } from '../../types/chat';
 import { ChatMessage } from './ChatMessage';
 
 interface ChatMessageListProps {
   messages: ChatMessageType[];
   onToggleThinking: (id: string) => void;
+  onExplore: (evidence: SourceEvidence) => void;
 }
 
-export const ChatMessageList: React.FC<ChatMessageListProps> = ({ messages, onToggleThinking }) => (
+export const ChatMessageList: React.FC<ChatMessageListProps> = ({ messages, onToggleThinking, onExplore }) => (
   <>
     {messages.map((message) => {
       const isEmptyAssistant =
@@ -16,7 +17,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({ messages, onTo
         !message.thinking;
 
       return isEmptyAssistant ? null : (
-        <ChatMessage key={message.id} message={message} onToggleThinking={onToggleThinking} />
+        <ChatMessage key={message.id} message={message} onToggleThinking={onToggleThinking} onExplore={onExplore} />
       );
     })}
   </>

@@ -64,7 +64,7 @@ def step06_graph_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(
         ingestion_api,
         "load_snapshot",
-        lambda _snapshot_id: SimpleNamespace(all_entities=entities_by_id),
+        lambda _snapshot_id, **kwargs: SimpleNamespace(all_entities=entities_by_id),
     )
     return tmp_path
 

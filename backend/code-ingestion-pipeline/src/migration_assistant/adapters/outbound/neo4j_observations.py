@@ -174,20 +174,26 @@ def load_entities(store: Neo4jGraphStore, snapshot_id: str) -> dict[str, EntityF
     for properties in store.find_nodes(
         OBSERVATION, where={GraphKey.SNAPSHOT_ID: snapshot_id}, order_by=GraphKey.RECORD_ID
     ):
-        values = {
-            key: value
-            for key, value in properties.items()
-            if not key.startswith(GraphKey.SPAN_PREFIX)
-        }
-        if values[GraphKey.RECORD_TYPE] == "SymbolObservation":
-            values["source_span"] = {
-                key.removeprefix(GraphKey.SPAN_PREFIX): value
-                for key, value in properties.items()
-                if key.startswith(GraphKey.SPAN_PREFIX)
-            }
-        fact = FACT_TYPES[values[GraphKey.RECORD_TYPE]].model_validate(values)
+        fact = _read_entity(properties)
         entities[fact.record_id] = fact
     return entities
+
+
+def _read_entity(properties: Mapping[str, Any]) -> EntityFact:
+    values = {
+        key: value for key, value in properties.items() if not key.startswith(GraphKey.SPAN_PREFIX)
+    }
+    if values[GraphKey.RECORD_TYPE] == "SymbolObservation":
+        values["source_span"] = _read_span(properties)
+    return FACT_TYPES[values[GraphKey.RECORD_TYPE]].model_validate(values)
+
+
+def _read_span(properties: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        key.removeprefix(GraphKey.SPAN_PREFIX): value
+        for key, value in properties.items()
+        if key.startswith(GraphKey.SPAN_PREFIX)
+    }
 
 
 def find_observation_edges(store: Neo4jGraphStore, snapshot_id: str) -> list[dict[str, Any]]:
@@ -212,26 +218,66 @@ def load_relationships(store: Neo4jGraphStore, snapshot_id: str) -> dict[str, Re
     """Reconstruct one snapshot's relationship facts from edges and their endpoints."""
     relationships: dict[str, RelationshipFact] = {}
     for record in find_observation_edges(store, snapshot_id):
-        properties = record["properties"]
-        values = {
-            key: value
-            for key, value in properties.items()
-            if not key.startswith(GraphKey.SPAN_PREFIX) and key != GraphKey.ORIGINAL_EDGE_JSON
-        }
-        values.update(
-            relationship_type=record["relationship_type"],
-            source_observation_id=record["source_id"],
-            target_observation_id=record["target_id"],
-        )
-        span = {
-            key.removeprefix(GraphKey.SPAN_PREFIX): value
-            for key, value in properties.items()
-            if key.startswith(GraphKey.SPAN_PREFIX)
-        }
-        if span:
-            values["source_span"] = span
-        if GraphKey.ORIGINAL_EDGE_JSON in properties:
-            values["original_edge"] = json.loads(properties[GraphKey.ORIGINAL_EDGE_JSON])
-        fact = RelationshipFact.model_validate(values)
+        fact = _read_relationship(record)
         relationships[fact.record_id] = fact
     return relationships
+
+
+def _read_relationship(record: Mapping[str, Any]) -> RelationshipFact:
+    properties = record["properties"]
+    values = {
+        key: value
+        for key, value in properties.items()
+        if not key.startswith(GraphKey.SPAN_PREFIX) and key != GraphKey.ORIGINAL_EDGE_JSON
+    }
+    values.update(
+        relationship_type=record["relationship_type"],
+        source_observation_id=record["source_id"],
+        target_observation_id=record["target_id"],
+    )
+    span = _read_span(properties)
+    if span:
+        values["source_span"] = span
+    if GraphKey.ORIGINAL_EDGE_JSON in properties:
+        values["original_edge"] = json.loads(properties[GraphKey.ORIGINAL_EDGE_JSON])
+    return RelationshipFact.model_validate(values)
+
+
+def load_observation_neighbors(
+    store: Neo4jGraphStore, snapshot_id: str, observation_id: str
+) -> RelationshipHandoffResult:
+    """Load one observation and its incident edges within the requested snapshot."""
+    label = OBSERVATION.label
+    snap_k = GraphKey.SNAPSHOT_ID
+    obs_k = GraphKey.OBSERVATION_ID
+    query = cast(
+        LiteralString,
+        f"MATCH (selected:{label} {{{snap_k}: $snapshot_id, {obs_k}: $observation_id}}) "
+        f"OPTIONAL MATCH (selected)-[r]-(neighbor:{label} {{{snap_k}: $snapshot_id}}) "
+        f"WHERE r.{snap_k} = $snapshot_id "
+        "RETURN properties(selected) AS selected, properties(neighbor) AS neighbor, "
+        "properties(r) AS properties, type(r) AS relationship_type, "
+        f"startNode(r).{obs_k} AS source_id, endNode(r).{obs_k} AS target_id",
+    )
+    records = store.query_all(query, snapshot_id=snapshot_id, observation_id=observation_id)
+    entities: dict[str, EntityFact] = {}
+    relationships: dict[str, RelationshipFact] = {}
+    try:
+        if records:
+            selected = _read_entity(records[0]["selected"])
+            entities[selected.record_id] = selected
+        for record in records:
+            if record["neighbor"] is not None:
+                neighbor = _read_entity(record["neighbor"])
+                entities[neighbor.record_id] = neighbor
+                relationship = _read_relationship(record)
+                relationships[relationship.record_id] = relationship
+    except KeyError as exc:
+        raise ValueError(f"Invalid observation or relationship record in Neo4j: {exc}") from exc
+    return RelationshipHandoffResult(
+        snapshot_id=snapshot_id,
+        entity_count=len(entities),
+        relationship_count=len(relationships),
+        all_entities=entities,
+        all_relationships=relationships,
+    )

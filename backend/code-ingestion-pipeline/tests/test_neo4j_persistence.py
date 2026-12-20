@@ -204,6 +204,32 @@ def records_by_id(entities):
     return {key: fact.to_record_dict() for key, fact in entities.items()}
 
 
+def test_load_observation_neighbors_round_trip(database):
+    driver, snapshot = database
+    writer = Neo4jPersistenceWriter(driver)
+    original = handoff(snapshot, relationships=relationship_facts(snapshot))
+    other_snapshot = f"{snapshot}-other"
+    writer.persist_handoff(original)
+    writer.persist_handoff(
+        handoff(other_snapshot, relationships=relationship_facts(other_snapshot))
+    )
+
+    result = writer.load_observation_neighbors(snapshot, "located")
+    assert result.snapshot_id == snapshot
+    assert result.all_relationships == original.all_relationships
+    assert result.relationship_count == 4  # Includes the self-loop and parallel edges.
+    assert result.all_entities == {
+        key: fact
+        for key, fact in original.all_entities.items()
+        if fact.observation_id in {"located", "external", "unresolved"}
+    }
+
+    isolated = writer.load_observation_neighbors(snapshot, "no-columns")
+    assert isolated.entity_count == 1
+    assert not isolated.all_relationships
+    assert writer.load_observation_neighbors(other_snapshot, "missing").entity_count == 0
+
+
 def test_persists_all_entity_categories_and_directed_relationships(database):
     driver, snapshot = database
     relationship = RelationshipFact(
