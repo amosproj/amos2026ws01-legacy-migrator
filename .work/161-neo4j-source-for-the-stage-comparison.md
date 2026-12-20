@@ -36,9 +36,9 @@ Add tests and one end-to-end test on persisted step-05 → step-06 data (expecte
 
 ## Current state
 
-Status: steps 1–6 done (1–5 committed by developer, last d0ac923; step 6 uncommitted); waiting for developer go for step 7
-Next step: step 7, remove remaining saved-runs wording from the API path and update docs: `app/main.py` comment, `Documentation/stage-comparison.md`, `backend/comparison-runs/README.md` (folder now only for the CLI / or remove), module docstrings.
-Blockers: none
+Status: steps 1–7 done (1–6 committed by developer; develop merged in as fe555b0, incl. PR #197 and #210; step 7 uncommitted); waiting for developer decision on `backend/comparison-runs/` and go for step 8
+Next step: step 8 (last), in one change: remove `COMPARISON_RUNS_DIR` and the `/app/compare` mount from `docker-compose.yml` and `docker-compose.tester.yml`, pass the backend `NEO4J_USER` / `NEO4J_PASSWORD` from the same source as the Neo4j container's `NEO4J_AUTH`, delete `backend/comparison-runs/`, the `.dockerignore` line, the `COMPARISON_RUNS_HOST_DIR` README row and the `containers.md` section; then run the Compose checks.
+Blockers: Docker Desktop was not running on 2026-12-20, so the graph-integration and container-image CI jobs could not be reproduced locally; CI results of PR #202 not visible here (no `gh`).
 
 ## Plan
 
@@ -69,8 +69,8 @@ Steps:
 - [x] 4. `comparison_source.load_stage_for(stage)` reads Neo4j only: settings from NEO4J_URI (default bolt://localhost:7687) / NEO4J_USER / NEO4J_PASSWORD (no defaults), `verify_connectivity`, `load_stage_graph`, then `stage_data_from_graph` -> `build_stage_data` with `GRAPH_NAMES`. Unit tests in `tests/test_comparison_source.py` (19). `test_comparison_api.py` had to switch to the Neo4j source in this step to stay green (fake graph from the hand-made run folders; folder-only tests removed, see Decisions).
 - [x ] 5. API tests (`test_comparison_api.py`, already switched to a fake graph in step 4): add 503 when Neo4j is unreachable or refuses the login, with the generic message and no URI / user / password in the response; insufficient_data for an ambiguous stage and for invalid stored data. Done with a `FakeNeo4j` fixture (8 new test cases); 503 message for missing settings no longer names the default URI.
 - [x] 6. End-to-end test `tests/integration/test_stage_comparison_neo4j.py` (skipped without `NEO4J_QUERY_TEST_URI`; refuses a non-empty database): persists the cached step-05 / step-06 runs with `Neo4jPersistenceWriter` + `build_context_from_handoff_dir` (not `api.persist_handoff`, which has the hardcoded login); `load_stage_for()` equals `load_stage()` for every StageData field except run_dir; `POST /api/comparison` from Neo4j equals `compare_stages()` on the saved runs (5 components, catalog-service added, 298 symbol changes, 296 relationship changes, 65 file changes).
-- [ ] 7. Remove or keep the saved-runs path according to decision B; update module docstring, `Documentation/stage-comparison.md`, `comparison-runs/README.md`.
-- [ ] 8. (Last step) Before it, check whether PR #197 is merged into develop; if yes, merge develop first (same Compose files). Docker/env changes only after decision C (drop `COMPARISON_RUNS_DIR` + mount, make sure backend has `NEO4J_URI`). Not done before approval.
+- [x] 7. Saved-runs wording removed from the API path: `app/main.py` (stale OSError comment and the no-op `run_dir` replace removed, `_HIDE_RUN_DIRS` comment updated), `backend/README.md` (endpoint row, NEO4J_URI/USER/PASSWORD rows instead of COMPARISON_RUNS_DIR, data-source paragraph), `Documentation/stage-comparison.md` (new "Data source in the app" section, decisions, limits, links). `backend/comparison-runs/` kept until step 8 (see Decisions).
+- [ ] 8. (Last step) PR #197 is merged and develop was merged into this branch by the developer (fe555b0), so this precondition is met. Docker/env changes only after decision C (drop `COMPARISON_RUNS_DIR` + mount, make sure backend has `NEO4J_URI`). Not done before approval.
 - [ ] 9. Full checks from `backend/`: ruff check, ruff format --check, ty, pytest; manual run of POST /api/comparison against a local Neo4j.
 
 Error handling proposal:
@@ -104,6 +104,9 @@ Open decisions for the developer:
 - 2026-12-16 – Step 6: the ticket's "298 symbols, 296 relationships" are the comparison's change counts (symbol / relationship changes), not totals; the test asserts those plus 65 file changes and the full API body.
 - 2026-12-16 – Step 6 safety: the end-to-end test skips unless the database is empty and wipes it afterwards, so it can never delete demo data (real snapshot ids are deterministic, a targeted cleanup could hit the demo volume). Uses the documented auth of `NEO4J_QUERY_TEST_URI` servers (neo4j/change-this) as test setup only.
 - 2026-12-16 – Confirmed on real data: the stored snapshot identity names the selected snapshot (step-4 check holds), relationship and symbol evidence rebuilt by `to_record_dict` equal the saved JSONL evidence, File nodes give the same 135 / 143 files with hashes, 0 unmapped relationships.
+- 2026-12-20 – Step 7: removed the `problem.replace(str(error.run_dir), stage)` in the comparison handler instead of only rewording its comment: with the Neo4j source `run_dir` is the label `neo4j/<stage>` and no problem contains it, so it was a no-op left from the folder source (API tests unchanged and green).
+- 2026-12-20 – Step 7 scope: docs that describe the API's data source (`backend/README.md` endpoint row, env table, paragraph; `Documentation/stage-comparison.md`) changed now; everything tied to the Compose mount (`COMPARISON_RUNS_HOST_DIR` row, `Documentation/containers.md` section, `.dockerignore` line, Compose files) stays for step 8 so docs and Compose change together.
+- 2026-12-20 – Proposal for `backend/comparison-runs/` (waiting for developer): delete it in step 8, in the same change that removes the two `/app/compare` mounts. Not earlier: "Compose and tester checks" fails when a repo-relative bind mount source is missing, and Compose would create the folder as root otherwise. Not kept: the API no longer reads it, and the CLI takes any run folder (e.g. `.cache/compare`), so keeping it would only mislead.
 
 ## Validation log
 
@@ -127,10 +130,15 @@ Open decisions for the developer:
 - 2026-12-16 – backend/: `NEO4J_QUERY_TEST_URI=bolt://localhost:17688 uv run pytest tests/integration/ -q` – 7 passed (3 new on cached step-05 `20261128T122354Z-4ub8fsl1` / step-06 `20261128T122545Z-4ut4mwtx`, 4 existing catalog chat tests); passed on the first run; database had 0 nodes afterwards (cypher-shell).
 - 2026-12-16 – Guard check: created one `:Demo` node, reran the new test – 3 skipped ("must point to an empty database"), node still there.
 - 2026-12-16 – backend/: `uv run ruff format tests/ && uv run ruff check . && uv run ty check` – clean; `uv run pytest -q` – 351 passed, 46 skipped (3 new integration tests skip without NEO4J_QUERY_TEST_URI).
+- 2026-12-20 – After the developer merged origin/develop (fe555b0): backend/ `uv sync --locked`, `ruff format --check .`, `ruff check .`, `ty check` – clean; `uv run pytest tests/test_comparison_source.py tests/test_comparison_api.py tests/test_stage_compare.py code-ingestion-pipeline/tests/test_neo4j_stage_graph.py -q` – 88 passed, 4 skipped (real-Neo4j tests); `uv run pytest -q` – 386 passed, 48 skipped.
+- 2026-12-20 – CI reproduction for PR #202 (head bd0c64d; triggered workflows: Backend checks, Container images, Work files guard; Compose/Frontend/SBOM not triggered by the changed paths): "Backend checks / Python 3.12" steps exactly as in the workflow (ruff check, ruff format --check, ty, `pytest -ra` with NEO4J_*/REFERENCE_SOURCE unset, compileall, /api/health) – all green on a fresh clone of fe555b0 (385 passed, 49 skipped), on bd0c64d alone (350 passed), and on bd0c64d merged with each develop state that changed backend/ (1a216a0: 371 passed, 82516c1: 379, 7232e77: 385). Not reproducible: "Graph integration" (`scripts/verify_catalog_neo4j.py`) and "Container images" (hadolint + build) – Docker Desktop not running; static check: backend/Dockerfile copies the whole `migration_assistant` package and this PR changes neither Dockerfile nor dependencies.
+- 2026-12-20 – Step 7: backend/ `uv run ruff check . && uv run ruff format --check . && uv run ty check` – clean; `uv run pytest tests/test_comparison_source.py tests/test_comparison_api.py tests/test_stage_compare.py -q` – 80 passed; `uv run pytest -q` – 386 passed, 48 skipped; all relative links in `Documentation/stage-comparison.md` resolve.
 
 ## Noticed, out of scope
 
 <!-- Problems found along the way. Turn them into issues; do not fix them in this branch. -->
 - 2026-12-15 – `migration_assistant/api.py` `_persistence_writer()` hardcodes Neo4j auth `("neo4j", "change-this")` and reads only `NEO4J_URI`; credentials should come from env.
 - 2026-12-15 – `read_snapshot_context()` reaches File nodes only through `CodeGraph -[:HAS_FILE]->`; a component without a CodeGraph shows no files there.
-- 2026-12-16 – `app/main.py` comparison handler still says "An OSError message can contain the run folder"; wording is from the saved-runs source. Belongs to step 7 (docs/comments), harmless meanwhile.
+- 2026-12-16 – (fixed in step 7) `app/main.py` comparison handler still says "An OSError message can contain the run folder"; wording is from the saved-runs source. Belongs to step 7 (docs/comments), harmless meanwhile.
+- 2026-12-20 – Frontend tests (`DiffInterface.test.tsx`, `stageComparisonApi.test.ts`) mock a 503 with detail "COMPARISON_RUNS_DIR is not set". Only mock data, still passes; could use the new message in step 8 for accuracy.
+- 2026-12-20 – Docker CLI in WSL uses the Docker Desktop context (`npipe`); when Docker Desktop is not running, the container-based checks cannot run locally.
