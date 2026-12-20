@@ -43,7 +43,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -265,61 +265,81 @@ class StageData:
     unmapped_relationships: int
 
 
-def _jsonl(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
+type Row = tuple[str, dict[str, Any]]
+"""One input record and where it came from, e.g. ``("sources.jsonl:3", {...})``."""
+
+
+@dataclass(frozen=True)
+class SourceNames:
+    """How problem messages name the snapshot identity and the file inventory.
+
+    The defaults are the file names of a run folder; another data source passes
+    its own names so that problems point to where the data really is.
+    """
+
+    identity: str = SNAPSHOT_IDENTITY_FILE
+    sources: str = SOURCES_FILE
+
+
+RUN_FOLDER_NAMES = SourceNames()
+
+
+def _jsonl(path: Path) -> Iterator[Row]:
     with path.open(encoding="utf-8") as handle:
         for line_number, line in enumerate(handle, start=1):
             if line.strip():
-                yield line_number, json.loads(line)
+                yield f"{path.name}:{line_number}", json.loads(line)
 
 
 def _load_files(
-    path: Path, members: dict[str, str], problems: list[str]
+    rows: Iterable[Row], members: dict[str, str], problems: list[str], names: SourceNames
 ) -> tuple[dict[tuple[str, str], SourceInfo], str | None]:
     files: dict[tuple[str, str], SourceInfo] = {}
     stages: set[str] = set()
-    for line_number, raw in _jsonl(path):
+    for where, raw in rows:
         raw.pop("content", None)  # file bodies are not needed; drop them right away
         try:
             repo_id, file_path = raw["repoId"], raw["path"]
             info = SourceInfo(commit_sha=raw["commitSha"], content_sha256=raw["contentSha256"])
         except KeyError as error:
-            problems.append(f"{path.name}:{line_number} is missing field {error}")
+            problems.append(f"{where} is missing field {error}")
             continue
         if repo_id not in members:
-            problems.append(f"{path.name}:{line_number} names unknown component {repo_id}")
+            problems.append(f"{where} names unknown component {repo_id}")
         elif members[repo_id] != info.commit_sha:
             problems.append(
-                f"{path.name}:{line_number} {repo_id} commit {info.commit_sha} does not match "
-                f"{SNAPSHOT_IDENTITY_FILE} commit {members[repo_id]}"
+                f"{where} {repo_id} commit {info.commit_sha} does not match "
+                f"{names.identity} commit {members[repo_id]}"
             )
         if (repo_id, file_path) in files:
-            problems.append(f"{path.name}:{line_number} repeats file {repo_id}:{file_path}")
+            problems.append(f"{where} repeats file {repo_id}:{file_path}")
         files[(repo_id, file_path)] = info
         if stage := raw.get("stage"):
             stages.add(stage)
     for repo_id in sorted(set(members) - {repo_id for repo_id, _ in files}):
-        problems.append(f"{SOURCES_FILE} has no files for component {repo_id}")
+        problems.append(f"{names.sources} has no files for component {repo_id}")
     if len(stages) > 1:
-        problems.append(f"{SOURCES_FILE} mixes stages {sorted(stages)}")
+        problems.append(f"{names.sources} mixes stages {sorted(stages)}")
     return files, next(iter(stages)) if len(stages) == 1 else None
 
 
 def _load_symbols(
-    path: Path,
+    rows: Iterable[Row],
     members: dict[str, str],
     files: dict[tuple[str, str], SourceInfo],
     problems: list[str],
+    names: SourceNames,
 ) -> tuple[dict[SymbolKey, SymbolInfo], dict[str, SymbolKey]]:
     symbols: dict[SymbolKey, SymbolInfo] = {}
     keys_by_observation: dict[str, SymbolKey] = {}
-    for line_number, raw in _jsonl(path):
+    for where, raw in rows:
         model = ENTITY_RECORD_TYPES.get(raw.get("recordType", ""))
         if model is None:
             continue
         try:
             record = model.model_validate(raw)
         except ValidationError as error:
-            problems.append(f"{path.name}:{line_number} is not a valid {model.__name__}: {error}")
+            problems.append(f"{where} is not a valid {model.__name__}: {error}")
             continue
         payload = record.payload
         start_line: int | None = None
@@ -328,15 +348,14 @@ def _load_symbols(
             start_line = record.payload.source_span.start_line
             if (repo_id, file_path) not in files:
                 problems.append(
-                    f"{path.name}:{line_number} symbol file {repo_id}:{file_path} "
-                    f"is not in {SOURCES_FILE}"
+                    f"{where} symbol file {repo_id}:{file_path} is not in {names.sources}"
                 )
         elif isinstance(record, UnresolvedSymbolObservationRecord):
             repo_id, file_path = record.payload.repo_id, record.payload.source_file
         else:
             repo_id, file_path = None, None
         if repo_id is not None and repo_id not in members:
-            problems.append(f"{path.name}:{line_number} names unknown component {repo_id}")
+            problems.append(f"{where} names unknown component {repo_id}")
         key: SymbolKey = (repo_id, payload.qualified_name)
         info = symbols.get(key)
         if info is None:
@@ -345,7 +364,7 @@ def _load_symbols(
             )
         elif info.record_type != record.record_type or info.path != file_path:
             problems.append(
-                f"{path.name}:{line_number} symbol {key} is observed as both "
+                f"{where} symbol {key} is observed as both "
                 f"{info.record_type}@{info.path} and {record.record_type}@{file_path}"
             )
         info.observation_ids.append(payload.observation_id)
@@ -355,16 +374,16 @@ def _load_symbols(
 
 
 def _load_relationships(
-    path: Path, keys_by_observation: dict[str, SymbolKey], problems: list[str]
+    rows: Iterable[Row], keys_by_observation: dict[str, SymbolKey], problems: list[str]
 ) -> tuple[Counter[RelationshipKey], dict[RelationshipKey, list[str]], int]:
     counts: Counter[RelationshipKey] = Counter()
     evidence: dict[RelationshipKey, list[str]] = {}
     unmapped = 0
-    for line_number, raw in _jsonl(path):
+    for where, raw in rows:
         try:
             record = RelationshipRecord.model_validate(raw)
         except ValidationError as error:
-            problems.append(f"{path.name}:{line_number} is not a valid Relationship: {error}")
+            problems.append(f"{where} is not a valid Relationship: {error}")
             continue
         payload = record.payload
         source = keys_by_observation.get(payload.source_observation_id)
@@ -378,31 +397,29 @@ def _load_relationships(
     return counts, evidence, unmapped
 
 
-def load_stage(run_dir: Path) -> StageData:
-    """Load one run folder, raising ``StageDataError`` for missing or bad data."""
-    if not run_dir.is_dir():
-        raise StageDataError(run_dir, ["run folder does not exist"])
-    missing = [name for name in REQUIRED_FILES if not (run_dir / name).is_file()]
-    if missing:
-        raise StageDataError(run_dir, [f"missing {name}" for name in missing])
+def build_stage_data(
+    run_dir: Path,
+    identity: SnapshotIdentity,
+    sources: Iterable[Row],
+    entities: Iterable[Row],
+    relationships: Iterable[Row],
+    names: SourceNames = RUN_FOLDER_NAMES,
+) -> StageData:
+    """Build one stage from its identity and records, whatever their source.
 
+    ``sources`` rows use the ``sources.jsonl`` fields (``repoId``, ``path``,
+    ``commitSha``, ``contentSha256``, optional ``stage``); ``entities`` and
+    ``relationships`` rows are records as in ``entities.jsonl`` and
+    ``relationships.jsonl``. Raises ``StageDataError`` with every problem found.
+    The rows are read lazily, so errors of the underlying reader pass through.
+    """
     problems: list[str] = []
-    try:
-        identity = SnapshotIdentity.model_validate_json(
-            (run_dir / SNAPSHOT_IDENTITY_FILE).read_text(encoding="utf-8")
-        )
-        members = {member.repo_id: member.commit_sha for member in identity.source_members}
-        if len(members) != len(identity.source_members):
-            problems.append(f"{SNAPSHOT_IDENTITY_FILE} lists a component twice")
-        files, stage = _load_files(run_dir / SOURCES_FILE, members, problems)
-        symbols, keys_by_observation = _load_symbols(
-            run_dir / ENTITIES_FILE, members, files, problems
-        )
-        relationships, evidence, unmapped = _load_relationships(
-            run_dir / RELATIONSHIPS_FILE, keys_by_observation, problems
-        )
-    except (OSError, ValueError) as error:  # ValidationError and JSONDecodeError are ValueErrors
-        raise StageDataError(run_dir, [f"unreadable data: {error}"]) from error
+    members = {member.repo_id: member.commit_sha for member in identity.source_members}
+    if len(members) != len(identity.source_members):
+        problems.append(f"{names.identity} lists a component twice")
+    files, stage = _load_files(sources, members, problems, names)
+    symbols, keys_by_observation = _load_symbols(entities, members, files, problems, names)
+    counts, evidence, unmapped = _load_relationships(relationships, keys_by_observation, problems)
     if problems:
         raise StageDataError(run_dir, problems)
     return StageData(
@@ -412,10 +429,33 @@ def load_stage(run_dir: Path) -> StageData:
         members=members,
         files=files,
         symbols=symbols,
-        relationships=relationships,
+        relationships=counts,
         relationship_evidence=evidence,
         unmapped_relationships=unmapped,
     )
+
+
+def load_stage(run_dir: Path) -> StageData:
+    """Load one run folder, raising ``StageDataError`` for missing or bad data."""
+    if not run_dir.is_dir():
+        raise StageDataError(run_dir, ["run folder does not exist"])
+    missing = [name for name in REQUIRED_FILES if not (run_dir / name).is_file()]
+    if missing:
+        raise StageDataError(run_dir, [f"missing {name}" for name in missing])
+
+    try:
+        identity = SnapshotIdentity.model_validate_json(
+            (run_dir / SNAPSHOT_IDENTITY_FILE).read_text(encoding="utf-8")
+        )
+        return build_stage_data(
+            run_dir,
+            identity,
+            _jsonl(run_dir / SOURCES_FILE),
+            _jsonl(run_dir / ENTITIES_FILE),
+            _jsonl(run_dir / RELATIONSHIPS_FILE),
+        )
+    except (OSError, ValueError) as error:  # ValidationError and JSONDecodeError are ValueErrors
+        raise StageDataError(run_dir, [f"unreadable data: {error}"]) from error
 
 
 def _status(in_earlier: bool, in_later: bool, modified: bool) -> ChangeStatus:

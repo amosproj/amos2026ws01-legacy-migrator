@@ -127,16 +127,16 @@ describe('compareStages', () => {
     await expect(compareStages(request)).rejects.toThrow(INVALID_STAGE_COMPARISON_MESSAGE);
   });
 
-  it('throws ApiError with status and detail for 503 (comparison data not configured)', async () => {
+  it('throws ApiError with status and detail for 503 (graph database not reachable)', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      jsonResponse({ detail: 'COMPARISON_RUNS_DIR is not set' }, 503),
+      jsonResponse({ detail: 'The graph database is not reachable; the stage comparison is unavailable.' }, 503),
     );
 
     const error = await compareStages(request).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(503);
-    expect((error as ApiError).detail).toBe('COMPARISON_RUNS_DIR is not set');
+    expect((error as ApiError).detail).toBe('The graph database is not reachable; the stage comparison is unavailable.');
   });
 
   it('reports an unreachable backend instead of returning mock data', async () => {

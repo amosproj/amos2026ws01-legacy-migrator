@@ -111,6 +111,30 @@ jobs:
 
           verified_repo_mounts: set[str] = set()
           invalid_mounts: list[str] = []
+          login_problems: list[str] = []
+
+          # The backend must get the login the neo4j service starts with, from one source
+          # (the NEO4J_PASSWORD variable). Messages never print the password.
+          LOGIN_CHECK_PASSWORD = "compose-check-password"
+
+          def neo4j_login_problems(label: str, services: dict, expected_password: str | None) -> list[str]:
+              neo4j, backend = services.get("neo4j"), services.get("backend")
+              if neo4j is None or backend is None:
+                  return []
+              auth = (neo4j.get("environment") or {}).get("NEO4J_AUTH")
+              env = backend.get("environment") or {}
+              user, password = env.get("NEO4J_USER"), env.get("NEO4J_PASSWORD")
+              problems = []
+              if not user or not password:
+                  problems.append(f"[{label}] backend has no NEO4J_USER / NEO4J_PASSWORD")
+              elif auth != f"{user}/{password}":
+                  problems.append(f"[{label}] backend login differs from the neo4j service's NEO4J_AUTH")
+              if expected_password is not None and password != expected_password:
+                  problems.append(f"[{label}] backend NEO4J_PASSWORD does not follow the NEO4J_PASSWORD variable")
+              test = (neo4j.get("healthcheck") or {}).get("test") or []
+              if "-p" in test and test[test.index("-p") + 1 : test.index("-p") + 2] != [password]:
+                  problems.append(f"[{label}] neo4j healthcheck uses another password than the backend")
+              return problems
 
           for label, files, env_overrides, env_file in COMBINATIONS:
               cmd = ["docker", "compose"]
@@ -149,6 +173,25 @@ jobs:
 
               config = json.loads(rendered.stdout)
               services = config.get("services") or {}
+              login_problems.extend(neo4j_login_problems(label, services, None))
+
+              changed = subprocess.run(
+                  [*cmd, "config", "--format", "json"],
+                  cwd=repo_root,
+                  env=env | {"NEO4J_PASSWORD": LOGIN_CHECK_PASSWORD},
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              if changed.returncode != 0:
+                  sys.exit(f"[{label}] `docker compose config` with NEO4J_PASSWORD set failed")
+              login_problems.extend(
+                  neo4j_login_problems(
+                      f"{label}, NEO4J_PASSWORD set",
+                      json.loads(changed.stdout).get("services") or {},
+                      LOGIN_CHECK_PASSWORD,
+                  )
+              )
               for service_name, service_cfg in services.items():
                   for volume in service_cfg.get("volumes") or []:
                       if not isinstance(volume, dict) or volume.get("type") != "bind":
@@ -177,6 +220,9 @@ jobs:
 
           if invalid_mounts:
               sys.exit("Invalid or missing repository-relative bind mount(s):\n" + "\n".join(invalid_mounts))
+
+          if login_problems:
+              sys.exit("Neo4j login is not passed to the backend from one source:\n" + "\n".join(login_problems))
 
           if not verified_repo_mounts:
               sys.exit(

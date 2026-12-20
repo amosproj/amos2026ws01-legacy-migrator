@@ -1,17 +1,27 @@
 # Stage comparison (CLI and app)
 
-Compares two persisted ingestion runs of the reference project (for example
-`step-05` against `step-06`) and reports which components, files, symbols and
-relationships changed, with evidence for both sides. Code:
-[`backend/app/stage_compare.py`](../backend/app/stage_compare.py), tests:
-[`backend/tests/test_stage_compare.py`](../backend/tests/test_stage_compare.py).
+Compares two analyzed stages of the reference project (for example `step-05`
+against `step-06`) and reports which components, files, symbols and
+relationships changed, with evidence for both sides. The app reads both stages
+from Neo4j; the command line compares two ingestion run folders. Both build the
+same stage data and use the same comparison.
+
+Code: [`backend/app/stage_compare.py`](../backend/app/stage_compare.py)
+(comparison, run folders), [`backend/app/comparison_source.py`](../backend/app/comparison_source.py)
+and [`neo4j_stage_graph.py`](../backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/neo4j_stage_graph.py)
+(Neo4j source). Tests: [`test_stage_compare.py`](../backend/tests/test_stage_compare.py),
+[`test_comparison_source.py`](../backend/tests/test_comparison_source.py),
+[`test_comparison_api.py`](../backend/tests/test_comparison_api.py),
+[`test_neo4j_stage_graph.py`](../backend/code-ingestion-pipeline/tests/test_neo4j_stage_graph.py)
+and the end-to-end test on real step-05 / step-06 data,
+[`test_stage_comparison_neo4j.py`](../backend/tests/integration/test_stage_comparison_neo4j.py).
 
 How runtime relationships (proxy routes, Kafka topics), database access and
 deployment wiring can be extracted for the comparison, with verified expected
 results for step-04d → step-05 → step-06 and the follow-up tickets, is in
 [stage-comparison-research.md](stage-comparison-research.md).
 
-## Run
+## Run on the command line
 
 From `backend/`:
 
@@ -37,12 +47,43 @@ typed `StageComparison` and `render_markdown()` renders it.
    symbols and relationships with their source evidence. If the stages cannot
    be compared, the tab shows "Insufficient data" with every problem listed.
 
-For now, the backend reads saved ingestion runs from `COMPARISON_RUNS_DIR`
-(newest run per stage). How to mount them with Docker Compose is described in
-[containers.md](containers.md#saved-runs-for-the-stage-comparison). The
-backend container runs as UID 10001, so the runs must be readable by that
-user: run `chmod -R o+rX <runs dir>` before mounting, otherwise the stage is
-reported as insufficient data (`cannot read saved run (permission denied)`).
+## Data source in the app
+
+`POST /api/comparison` reads each stage from Neo4j in one read-only
+transaction:
+
+1. **Find the snapshot.** `(:Stage {step_id: "<stage>"})-[:SELECTS_SNAPSHOT]->(:Snapshot)`.
+   If a stage selects several snapshots (for example after re-ingesting changed
+   code), the one whose newest ingestion run is the latest wins; run IDs are
+   the run folder names (`<UTC timestamp>-<suffix>`). If that cannot be decided,
+   the result is insufficient data.
+2. **Read its data**, all by `snapshot_id`:
+
+   | Comparison input | Neo4j |
+   |---|---|
+   | components and commits | `Snapshot.snapshot_identity_json` (`sourceMembers`) |
+   | files and `contentSha256` | `File` nodes, except `observed_only` ones (seen only in symbol spans, not part of the file list) |
+   | symbols | `Observation` nodes, as written by the ingestion |
+   | relationships | edges between those `Observation` nodes |
+   | evidence | rebuilt from the stored source spans, the same way the ingestion writes it |
+
+3. **Check and compare.** The data goes through the same checks as a run folder
+   (see Decisions) and then the same comparison.
+
+A stage gets into Neo4j with `ingest --stage <step>`, with
+`persist-handoff --handoff-dir <run> --stage <step>`, or with the ingestion in
+the UI.
+
+Connection settings: `NEO4J_URI` (default `bolt://localhost:7687`),
+`NEO4J_USER` and `NEO4J_PASSWORD` (no defaults). The API answers:
+
+- **503** if the user or password is not set, or Neo4j is not reachable or
+  refuses the login. The response only says the stage comparison is not
+  configured or not reachable; the details are logged on the server.
+- **200 with `insufficient_data`** if a stage is not in Neo4j, selects several
+  snapshots with no clear newest run, or its data is incomplete or
+  inconsistent, with one problem per issue, for example
+  `step-05: stage is not loaded in the graph`.
 
 Current limits:
 
@@ -51,8 +92,6 @@ Current limits:
   one added.
 - Evidence (`git:<repo>@<sha>:<path>#Lx-Ly`) is shown as text and is not yet
   linked to the source file or commit.
-- The data comes from saved runs, not from Neo4j. Reading both stages from
-  Neo4j follows with #159 (PR #196), after which the runs mount goes away.
 
 ## Matching rules
 
@@ -155,7 +194,13 @@ Deployment and DB-access changes:
   malformed, a component has no files, a commit SHA in `sources.jsonl`
   contradicts `snapshot-identity.json`, or a symbol's file is not in
   `sources.jsonl`, the result is `insufficient_data` with every problem listed.
-  No partial comparison is returned.
+  No partial comparison is returned. From Neo4j the same checks apply to the
+  `File` nodes and the stored snapshot identity, plus: the stage is not in
+  Neo4j, it has no clear newest snapshot, the snapshot has no stored snapshot
+  identity (or one of another snapshot), or stored nodes are not valid facts.
+- **Unmapped relationships**: run folders can hold relationships whose
+  endpoint is not in `entities.jsonl`; they are counted, not compared. Neo4j
+  never stores such an edge, so from Neo4j the count is always 0.
 
 ## Limitations and next steps
 
@@ -174,6 +219,6 @@ Deployment and DB-access changes:
   `populateDB.sh` and Liberty `server.xml` (data sources, features) are not
   marked db_access or deployment. Using symbol or annotation data from the
   entities would be the next step.
-- **Neo4j-based version later**: this compares JSONL run folders. Once both
-  stages are persisted in Neo4j, the same rules can run as graph queries over
-  the stored snapshots.
+- **The rules run in Python.** The app reads both snapshots from Neo4j, but
+  the matching runs in Python over the loaded data. Running the rules as graph
+  queries over the stored snapshots would be a later step.

@@ -7,5 +7,3 @@ __pycache__
 **/__pycache__
 .pytest_cache
 .ruff_cache
-# Saved runs for the stage comparison are mounted at runtime, not built in
-comparison-runs

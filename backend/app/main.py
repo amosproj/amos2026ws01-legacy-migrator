@@ -354,7 +354,8 @@ def source_fragment(position: FragmentPosition) -> SourceFragment:
         ) from exc
 
 
-# Local run folders are a server detail; clients identify a stage by name and snapshot.
+# ``run_dir`` is where a stage's data was read from (a run folder for the CLI, a
+# ``neo4j/<stage>`` label for the API); clients identify a stage by name and snapshot.
 _HIDE_RUN_DIRS = {"earlier": {"run_dir"}, "later": {"run_dir"}}
 
 
@@ -374,11 +375,7 @@ def comparison(request: ComparisonRequest) -> StageComparison:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except StageDataError as error:
             logger.warning("stage comparison: %s", error)
-            # An OSError message can contain the run folder; keep paths out of the response.
-            problems.extend(
-                f"{stage}: {problem.replace(str(error.run_dir), stage)}"
-                for problem in error.problems
-            )
+            problems.extend(f"{stage}: {problem}" for problem in error.problems)
 
     if problems:
         return StageComparison(
