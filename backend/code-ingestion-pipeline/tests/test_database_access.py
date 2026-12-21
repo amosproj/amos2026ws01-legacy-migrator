@@ -1085,3 +1085,288 @@ def test_multi_persistence_unit_disambiguation_and_ambiguity() -> None:
 
     assert by_path["src/AmbiguousUnitDao.java"].resolution_status == "ambiguous"
     assert by_path["src/AmbiguousUnitDao.java"].resolution_reason == "ambiguous_persistence_unit"
+
+
+def test_library_syntax_parsers_sqlglot_javaproperties_and_dotenv_preserve_spans() -> None:
+    from migration_assistant.adapters.outbound.database import (
+        DotenvConfigParser,
+        JavaPropertiesConfigParser,
+        SqlglotQueryParser,
+    )
+    from migration_assistant.domain.database import (
+        EntityFieldRelation,
+        JpaEntityMeta,
+        load_database_rules,
+        make_span,
+    )
+
+    rules = load_database_rules()
+    assert rules.jdbc_vendors["db2"].default_port == 50000
+    assert rules.jdbc_vendors["postgresql"].default_port == 5432
+
+    # 1. javaproperties multi-line continuation, unicode escape, comments, and Quarkus profiles.
+    prop_parser = JavaPropertiesConfigParser()
+    props_text = (
+        "# header comment\n"
+        "! bang comment\n"
+        "%dev.quarkus.datasource.url = jdbc:h2:mem:dev\n"
+        "quarkus.datasource.jdbc.url = jdbc:postgresql://pg-host:5432/\\\n"
+        "    app_db\n"
+        "custom.label = caf\\u00e9\n"
+    )
+    prop_entries = prop_parser.parse(props_text)
+    assert [(e.key, e.profile, e.value, e.start_line, e.end_line) for e in prop_entries] == [
+        ("quarkus.datasource.url", "dev", "jdbc:h2:mem:dev", 3, 3),
+        ("quarkus.datasource.jdbc.url", None, "jdbc:postgresql://pg-host:5432/app_db", 4, 5),
+        ("custom.label", None, "café", 6, 6),
+    ]
+
+    # 2. python-dotenv export prefix, quotes, inline comments, and exact line numbers.
+    env_parser = DotenvConfigParser()
+    env_text = (
+        "# Liberty environment\n"
+        'export DB2_HOST="storefront-db2"\n'
+        "DB2_PORT=50000 # inline comment\n"
+        "DB2_DB='ORDERDB'\n"
+    )
+    env_entries = env_parser.parse(env_text)
+    assert [(e.key, e.value, e.start_line, e.end_line) for e in env_entries] == [
+        ("DB2_HOST", "storefront-db2", 2, 2),
+        ("DB2_PORT", "50000", 3, 3),
+        ("DB2_DB", "ORDERDB", 4, 4),
+    ]
+
+    # 3. sqlglot multi-statement splitter, CTE filtering, Db2 tablespace/WITH UR, and JPQL joins.
+    sql_parser = SqlglotQueryParser()
+    script = (
+        "-- leading comment\n"
+        "CONNECT TO ORDERDB;\n"
+        "CREATE SEQUENCE ORDER_SEQ START WITH 1;\n"
+        "CREATE TABLE LINE_ITEM (\n"
+        "    ORDER_ID INT NOT NULL\n"
+        ") IN USERSPACE1;\n"
+        "/* block\n"
+        "comment */\n"
+        "WITH recent AS (SELECT * FROM ORDERS) "
+        "SELECT r.ID, p.ID FROM recent r, PRODUCT p WITH UR;\n"
+    )
+    splits = sql_parser.split_script(script)
+    assert [(st, en) for _, st, en in splits] == [(2, 2), (3, 3), (4, 6), (9, 9)]
+
+    conn_q = sql_parser.analyze_sql(splits[0][0], is_script_file=True)
+    assert conn_q is not None and conn_q.connected_database == "ORDERDB"
+
+    seq_q = sql_parser.analyze_sql(splits[1][0], is_script_file=True)
+    assert seq_q is not None and seq_q.access_kind == "init" and seq_q.tables == ()
+
+    tbl_q = sql_parser.analyze_sql(splits[2][0], is_script_file=True)
+    assert tbl_q is not None and [t.name for t in tbl_q.tables] == ["LINE_ITEM"]
+
+    cte_select = sql_parser.analyze_sql(splits[3][0], is_script_file=False)
+    assert cte_select is not None
+    assert cte_select.access_kind == "read"
+    assert [t.name for t in cte_select.tables] == ["ORDERS", "PRODUCT"]
+
+    dummy_span = make_span("repo", "a" * 40, "src/Product.java", 1, 10)
+    entities = {
+        "Product": JpaEntityMeta(
+            class_name="Product",
+            qualified_name="demo.Product",
+            entity_name="Product",
+            explicit_table="PRODUCT",
+            schema_name=None,
+            superclass_name=None,
+            inheritance_strategy=None,
+            is_panache=False,
+            span=dummy_span,
+            field_relations={
+                "categories": EntityFieldRelation(
+                    field_name="categories",
+                    target_type="Category",
+                    join_table="PROD_CAT",
+                    join_table_span=dummy_span,
+                )
+            },
+        ),
+        "Category": JpaEntityMeta(
+            class_name="Category",
+            qualified_name="demo.Category",
+            entity_name="Category",
+            explicit_table="CATEGORY",
+            schema_name=None,
+            superclass_name=None,
+            inheritance_strategy=None,
+            is_panache=False,
+            span=dummy_span,
+        ),
+    }
+    jpql_fetch = sql_parser.analyze_jpql(
+        "SELECT p FROM Product p JOIN FETCH p.categories c WHERE c.id = ?1",
+        entities,
+    )
+    assert jpql_fetch.access_kind == "read"
+    assert jpql_fetch.entity_names == ("Product", "Category")
+    assert jpql_fetch.extra_join_tables == ("PROD_CAT",)
+
+    jpql_in = sql_parser.analyze_jpql(
+        "SELECT c FROM Product p, IN(p.categories) c WHERE p.id = :pid",
+        entities,
+    )
+    assert jpql_in.access_kind == "read"
+    assert jpql_in.entity_names == ("Product", "Category")
+    assert jpql_in.extra_join_tables == ("PROD_CAT",)
+
+
+def test_panache_repository_and_custom_plugin_adapter_extensibility() -> None:
+    from migration_assistant.adapters.outbound.database import create_default_database_extractor
+    from migration_assistant.application.ports.database_extraction import (
+        DatabaseAccessAdapter,
+        DatabaseBindingAdapter,
+    )
+    from migration_assistant.domain.database import (
+        CandidateDatastoreBinding,
+        ComponentAccessInput,
+        ComponentAccessOutput,
+        ComponentBindingInput,
+        ExtractedAccessOperation,
+        ExtractedTableMapping,
+        make_span,
+    )
+
+    class CustomNoSqlPluginAdapter(DatabaseBindingAdapter, DatabaseAccessAdapter):
+        """Example plug-in adapter demonstrating future Quarkus/Jakarta NoSQL or Spring Data."""
+
+        adapter_name = "custom-nosql-plugin"
+
+        def extract_bindings(self, ctx: ComponentBindingInput) -> list[CandidateDatastoreBinding]:
+            for src in ctx.files:
+                if src.name == "nosql.json":
+                    data = json.loads(src.content)
+                    host = data["host"]
+                    db = data["database"]
+                    return [
+                        CandidateDatastoreBinding(
+                            repo_id=ctx.repo_id,
+                            binding_name="mongo-default",
+                            datastore_key=f"mongodb:{host}:{db.lower()}",
+                            kind="mongodb",
+                            host=host,
+                            port=27017,
+                            database_name=db,
+                            canonical_database_name=db.lower(),
+                            container_name=None,
+                            resolution_status="resolved",
+                            resolution_reason=None,
+                            jndi_name=None,
+                            persistence_unit="mongo-default",
+                            raw_locator=f"mongodb://{host}:27017/{db}",
+                            unresolved_placeholders=[],
+                            file_ids={src.file_id},
+                            spans=[src.full_span],
+                        )
+                    ]
+            return []
+
+        def extract_access(self, ctx: ComponentAccessInput) -> ComponentAccessOutput:
+            out = ComponentAccessOutput()
+            for src in ctx.files:
+                if src.name == "BasketDocument.java" and "@MongoCollection" in src.content:
+                    sp = make_span(src.repo_id, src.commit_sha, src.path, 1, 3)
+                    out.mappings.append(
+                        ExtractedTableMapping(
+                            table_name="baskets",
+                            schema_name=None,
+                            naming_source="explicit",
+                            entity_name="BasketDocument",
+                            alias_entity_names=(),
+                            operation="document_mapping",
+                            source_span=sp,
+                            enclosing_class="BasketDocument",
+                            enclosing_class_span=sp,
+                        )
+                    )
+                    out.operations.append(
+                        ExtractedAccessOperation(
+                            access_kind="write",
+                            operation="mongo_upsert",
+                            source_span=sp,
+                            target_entity="BasketDocument",
+                            enclosing_class="BasketDocument",
+                            enclosing_class_span=sp,
+                        )
+                    )
+            return out
+
+    snapshot_id = "e" * 64
+    sha = "d" * 40
+    sources = [
+        # 1. Quarkus PanacheRepository<Ticket> component
+        _source(
+            "quarkus-repo-svc",
+            sha,
+            "src/main/resources/application.properties",
+            "quarkus.datasource.jdbc.url=jdbc:postgresql://pg:5432/tickets\n",
+        ),
+        _source(
+            "quarkus-repo-svc",
+            sha,
+            "src/main/java/demo/Ticket.java",
+            (
+                "package demo;\n"
+                "import javax.persistence.*;\n"
+                '@Entity @Table(name = "tickets") public class Ticket {}\n'
+            ),
+        ),
+        _source(
+            "quarkus-repo-svc",
+            sha,
+            "src/main/java/demo/TicketRepository.java",
+            (
+                "package demo;\n"
+                "import io.quarkus.hibernate.orm.panache.PanacheRepository;\n"
+                "public class TicketRepository implements PanacheRepository<Ticket> {\n"
+                "    public Ticket loadOne(Long id) { return findById(id); }\n"
+                "    public void saveOne(Ticket t) { persist(t); }\n"
+                "}\n"
+            ),
+        ),
+        # 2. Custom NoSQL plug-in component
+        _source(
+            "nosql-basket-svc",
+            sha,
+            "config/nosql.json",
+            '{"host": "mongo-store", "database": "CartDB"}\n',
+        ),
+        _source(
+            "nosql-basket-svc",
+            sha,
+            "src/BasketDocument.java",
+            '@MongoCollection("baskets")\npublic class BasketDocument {}\n',
+        ),
+    ]
+
+    extractor = create_default_database_extractor()
+    plugin = CustomNoSqlPluginAdapter()
+    extractor.register_binding_adapter(plugin)
+    extractor.register_access_adapter(plugin)
+
+    graph = extract_database_access(snapshot_id=snapshot_id, sources=sources, extractor=extractor)
+    validate_project_contract(graph.model_dump(by_alias=True, exclude_none=True))
+
+    # PanacheRepository<Ticket> reads and writes resolved to postgresql:pg:tickets:tickets
+    repo_kinds = {
+        a.access_kind
+        for a in graph.accesses
+        if a.repo_id == "quarkus-repo-svc" and a.table_key == "postgresql:pg:tickets:tickets"
+    }
+    assert repo_kinds == {"mapping_only", "read", "write"}
+
+    # Plug-in NoSQL adapter populates Datastore, Table/collection, mapping_only, and write.
+    mongo_ds = {d.datastore_key: d for d in graph.datastores}
+    assert "mongodb:mongo-store:cartdb" in mongo_ds
+    mongo_kinds = {
+        a.access_kind
+        for a in graph.accesses
+        if a.repo_id == "nosql-basket-svc" and a.table_key == "mongodb:mongo-store:cartdb:baskets"
+    }
+    assert mongo_kinds == {"mapping_only", "write"}
