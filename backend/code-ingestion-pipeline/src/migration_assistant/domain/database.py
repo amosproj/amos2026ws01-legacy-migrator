@@ -237,10 +237,26 @@ def _cached_rules(resolved_path: Path) -> DatabaseRulesCatalog:
     return DatabaseRulesCatalog.model_validate(raw)
 
 
+def _resolve_default_rules_path() -> Path | None:
+    candidates = (
+        DEFAULT_RULES_PATH,
+        Path.cwd() / "code-ingestion-pipeline" / "config" / "database-rules.yaml",
+        Path.cwd() / "config" / "database-rules.yaml",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
+
+
 def load_database_rules(path: Path | None = None) -> DatabaseRulesCatalog:
     """Load and validate the declarative database extraction rule catalog."""
-    target = (path or DEFAULT_RULES_PATH).resolve()
-    return _cached_rules(target)
+    if path is not None:
+        return _cached_rules(path.resolve())
+    resolved = _resolve_default_rules_path()
+    if resolved is not None:
+        return _cached_rules(resolved)
+    return DatabaseRulesCatalog()
 
 
 # ---------------------------------------------------------------------------
