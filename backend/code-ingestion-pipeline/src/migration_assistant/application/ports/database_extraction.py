@@ -26,8 +26,14 @@ from migration_assistant.domain.database import (
 )
 
 
-class QuerySyntaxParser(ABC):
-    """Abstract port for SQL and JPQL statement splitting and semantic table analysis."""
+class SqlQueryParser(ABC):
+    """Abstract port for SQL statement splitting and semantic table analysis.
+
+    ``analyze_sql`` distinguishes between:
+    - ``None``: no database access (e.g., comments, control statements, scalar ``SELECT 1``).
+    - ``AnalyzedQuery(access_kind="unknown", ...)``: unparseable or ambiguous database access
+      that must be preserved as an unknown access fact rather than dropped silently.
+    """
 
     @abstractmethod
     def split_script(self, content: str) -> list[tuple[str, int, int]]:
@@ -35,7 +41,16 @@ class QuerySyntaxParser(ABC):
 
     @abstractmethod
     def analyze_sql(self, sql: str, *, is_script_file: bool = False) -> AnalyzedQuery | None:
-        """Classify one SQL statement into read/write/init/unknown and extract physical tables."""
+        """Classify one SQL statement into read/write/init/unknown and extract physical tables.
+
+        Returns ``None`` when the statement performs no database access (comment, control
+        statement, or scalar query such as ``SELECT 1``). Returns
+        ``AnalyzedQuery(access_kind="unknown", ...)`` for unparseable or ambiguous DB access.
+        """
+
+
+class JpqlQueryParser(ABC):
+    """Abstract port for semantic JPQL query analysis against mapped JPA entities."""
 
     @abstractmethod
     def analyze_jpql(
@@ -73,7 +88,7 @@ class ComposeConfigParser(ABC):
         repo_id: str,
         commit_sha: str,
         path: str,
-        rules: DatabaseRulesCatalog | None = None,
+        rules: DatabaseRulesCatalog,
     ) -> list[ComposeDatastoreService]:
         """Extract datastore container definitions and database env hints from Compose YAML."""
 

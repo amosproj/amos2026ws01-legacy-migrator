@@ -920,7 +920,15 @@ class GraphContext(_ContractModel):
 
 DatabaseAccessKind = Literal["read", "write", "mapping_only", "init", "unknown"]
 DatastoreResolutionStatus = Literal["resolved", "unresolved", "ambiguous", "unsupported"]
-TableNamingSource = Literal["explicit", "jpa_default", "sql"]
+TableNamingSource = Literal[
+    "explicit",
+    "jpa_default",
+    "sql",
+    "nosql_default",
+    "annotation",
+    "config",
+]
+TableResourceKind = Literal["table", "collection", "keyspace", "bucket", "prefix", "unknown"]
 
 
 class DatastoreContext(_ContractModel):
@@ -975,6 +983,7 @@ class TableContext(_ContractModel):
     canonical_name: str = Field(min_length=1)
     schema_name: str | None = None
     naming_source: TableNamingSource
+    resource_kind: TableResourceKind = "table"
     resolution_status: DatastoreResolutionStatus
     entity_names: list[str] = Field(default_factory=list)
     evidence_spans: list[SourceSpan] = Field(default_factory=list)

@@ -11,6 +11,7 @@ Single reference for running automated tests, static checks, and Neo4j integrati
 | Unified backend suite (API + ingestion) | `backend/tests/`, `backend/code-ingestion-pipeline/tests/` | `backend/` | `uv run --locked pytest -ra` | `uv sync --locked` in `backend/` |
 | Backend query API tests only | `backend/tests/` | `backend/` | `uv run --locked pytest tests -v` | `uv sync --locked` in `backend/` |
 | Code ingestion pipeline tests only | `backend/code-ingestion-pipeline/tests/` | `backend/code-ingestion-pipeline/` | `uv run --locked --project .. pytest tests -v` | `uv sync --locked` in `backend/` |
+| Database access extraction unit tests | `backend/code-ingestion-pipeline/tests/test_database_access.py` | `backend/` | `uv run --locked pytest code-ingestion-pipeline/tests/test_database_access.py -q` | `uv sync --locked` in `backend/` |
 | Backend lint, format, and typecheck | `backend/` | `backend/` | `uv run --locked ruff check . && uv run --locked ruff format --check . && uv run --locked ty check` | `uv sync --locked` in `backend/` |
 | Recorded-export Catalog Neo4j check | `backend/tests/integration/test_catalog_handoff_chat.py` | `backend/` | `uv run --locked python scripts/verify_catalog_neo4j.py` | Docker + locked backend env (no private checkout, GitHub credentials, or Ollama) |
 | Ingestion Neo4j persistence tests | `backend/code-ingestion-pipeline/tests/test_neo4j_persistence.py` | `backend/` | `NEO4J_TEST_URI=bolt://127.0.0.1:17687 uv run --locked pytest code-ingestion-pipeline/tests/test_neo4j_persistence.py -q` | Disposable Neo4j (`NEO4J_AUTH=neo4j/test-only-password`) |
@@ -50,9 +51,10 @@ This zero-flag runner:
 1. Starts a disposable `neo4j:2026.10.2` container on an ephemeral `127.0.0.1` port with `--tmpfs /data` and `NEO4J_AUTH=neo4j/change-this`.
 2. Polls `database="neo4j"` with `RETURN 1` until Neo4j is ready to serve queries (failing fast with container logs if the container exits early).
 3. Strips host overrides (`REFERENCE_SOURCE`, `NEO4J_URI`, `LLM_*`, `GRAPH_RUN_DIR`, `SOURCE_LOAD_RESULT`, `PYTEST_ADDOPTS`) and runs `tests/integration/test_catalog_handoff_chat.py` against the committed [`backend/tests/fixtures/catalog-step-06-handoff/`](../../backend/tests/fixtures/catalog-step-06-handoff/README.md) fixture:
-   - Imports the fixture through `persist_handoff`.
+   - Imports the fixture through `persist_handoff`, verifies persisted ownership paths and context association (`test_catalog_handoff_persists_ownership_paths_and_supports_context_association`), and checks Catalog neighbor traversal from chat citations (`test_chat_citation_opens_persisted_catalog_neighbors`).
    - Exercises `POST /api/chat` with `MockLlmProvider`, verifying pinned citations at `ProductResource.java:28` (`L28-L100`) and `CategoryResource.java:17` (`L17-L49`) and matching excerpts passed to the model provider.
    - Exercises a temporary modified `sources.jsonl` copy and verifies `commit_sha_mismatch` is streamed before the model is called.
+   - Verifies Catalog PostgreSQL updates and synthetic monolith Db2 product access in Neo4j (`test_verifies_monolith_db2_product_access_and_catalog_postgresql_updates_in_neo4j`).
 4. Parses the JUnit XML report and exits non-zero if Docker or Neo4j is unavailable, 0 tests ran, any required Neo4j test was skipped or deselected, or any assertion failed.
 5. Removes only the disposable Neo4j container it created and its anonymous volumes (`docker rm -f -v`), including on failure or `SIGTERM`, and exits non-zero if container removal fails.
 
@@ -108,8 +110,8 @@ docker stop amos-neo4j-persistence-test
 
 | Skip reason / variable | Affected tests | How to enable |
 |---|---|---|
-| `NEO4J_QUERY_TEST_URI` | `tests/integration/test_catalog_handoff_chat.py` (2 Neo4j tests) | Run `uv run --locked python scripts/verify_catalog_neo4j.py` from `backend/` or point `NEO4J_QUERY_TEST_URI` at a disposable Neo4j (`neo4j/change-this`). |
-| `NEO4J_TEST_URI` | `code-ingestion-pipeline/tests/test_neo4j_persistence.py` (15 tests) | Start a disposable Neo4j (`neo4j/test-only-password`) and set `NEO4J_TEST_URI`. |
+| `NEO4J_QUERY_TEST_URI` | `tests/integration/test_catalog_handoff_chat.py` (5 Neo4j tests) | Run `uv run --locked python scripts/verify_catalog_neo4j.py` from `backend/` or point `NEO4J_QUERY_TEST_URI` at a disposable Neo4j (`neo4j/change-this`). |
+| `NEO4J_TEST_URI` | `code-ingestion-pipeline/tests/test_neo4j_persistence.py` (21 tests) | Start a disposable Neo4j (`neo4j/test-only-password`) and set `NEO4J_TEST_URI`. |
 | `REFERENCE_SOURCE` | `tests/test_symbol_query.py` (9 fresh-export tests), `code-ingestion-pipeline/tests/test_real_reference_source.py` (1 test) | Set `REFERENCE_SOURCE` to your local `legacy-example-stages` checkout with submodules initialized. |
 | `NEO4J_QUERY_TEST_URI` + `REFERENCE_SOURCE` | `tests/test_graph_fragments.py::test_chat_uses_the_persisted_catalog_fragments`, `tests/test_symbol_query.py::test_catalog_query_matches_neo4j` | Set both `REFERENCE_SOURCE` and `NEO4J_QUERY_TEST_URI` against a disposable Neo4j (`neo4j/change-this`). |
 | `.cache/compare/step-05` & `step-06` | `tests/test_stage_compare.py::test_real_step_05_to_step_06` | Run `ingest` for `step-05` and `step-06` into `backend/code-ingestion-pipeline/.cache/compare/`. |

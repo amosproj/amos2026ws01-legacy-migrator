@@ -108,7 +108,7 @@ The local umbrella repository must have its selected component submodules initia
 | `source` | HTTPS URL or local umbrella repository path |
 | `workspace` | Checkout cache, default `.cache/reference` |
 | `public_url` | Base URL used for revision-pinned source links |
-| `include` | File extensions (for example `.java`) and supported exact filenames (for example `Dockerfile`) |
+| `include` | File extensions (for example `.java`) and supported exact filenames (for example `Dockerfile` — note: currently exact-match only, omitting `Dockerfile-catalog-native` and `Dockerfile.multistage`) |
 | `exclude` | Repository-relative glob patterns with `/` separators. `**` crosses directories. Exclusions take precedence over includes. |
 | `max_file_size_kb` | Maximum loaded file size, default 1024 KiB |
 
@@ -116,6 +116,8 @@ Each component is checked out at the commit pinned by the selected stage.
 Components are processed sequentially; selecting all components does not enable
 parallel downloads. Relative configuration paths are resolved from the current
 working directory.
+
+Database extraction rules live in `config/database-rules.yaml`. At runtime, `load_database_rules()` checks `DATABASE_RULES_PATH` (env var override, set in `backend/Dockerfile` for non-editable installs), then `DEFAULT_RULES_PATH`, then `./code-ingestion-pipeline/config/database-rules.yaml`, then `./config/database-rules.yaml`, raising `FileNotFoundError` if none exist. Direct database-extraction dependencies in `backend/pyproject.toml` are `sqlglot`, `javaproperties`, and `python-dotenv`.
 
 The checkout cache is tied to its source. Use a separate workspace when switching
 sources. The loader checks that component checkouts are clean and match their
@@ -295,6 +297,9 @@ per-component mode, including its existing path-resolution behavior. Its outputs
 - `graph-context.json`: project, stage, component, file, evidence, and coverage
   context written alongside canonical facts; see the
   [extended graph schema](../../Documentation/graph-schema/initial-graph-schema.md).
+- `database-access.json`: extracted datastores, bindings, tables, and typed
+  database access facts; see
+  [database access extraction](../../Documentation/graph-schema/database-access-extraction.md).
 - `relationship-issues.jsonl`: diagnostics with raw edge data, when present.
 
 When Graphify reports one line for a declaration, the handoff writer uses

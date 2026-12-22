@@ -35,6 +35,7 @@ REQUIRED_NEO4J_TESTS = (
     "test_chat_returns_catalog_route_citations_and_passes_excerpts_to_provider",
     "test_chat_streams_commit_sha_mismatch_before_calling_model",
     "test_catalog_handoff_persists_ownership_paths_and_supports_context_association",
+    "test_verifies_monolith_db2_product_access_and_catalog_postgresql_updates_in_neo4j",
 )
 STRIPPED_ENV_VARS = (
     "REFERENCE_SOURCE",

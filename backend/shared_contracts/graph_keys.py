@@ -99,6 +99,7 @@ class GraphKey(StrEnum):
     CONTAINER_NAME = "container_name"
     SCHEMA_NAME = "schema_name"
     NAMING_SOURCE = "naming_source"
+    RESOURCE_KIND = "resource_kind"
     ACCESS_KIND = "access_kind"
     OPERATIONS = "operations"
     RESOLUTION_STATUS = "resolution_status"

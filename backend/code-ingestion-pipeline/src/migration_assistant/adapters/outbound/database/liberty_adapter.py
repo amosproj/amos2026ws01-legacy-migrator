@@ -6,7 +6,6 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 
-from migration_assistant.adapters.outbound.database.syntax_parsers import ExpatXmlConfigParser
 from migration_assistant.application.ports.database_extraction import (
     DatabaseBindingAdapter,
     XmlConfigParser,
@@ -17,6 +16,7 @@ from migration_assistant.domain.database import (
     DatabaseRulesCatalog,
     EnvValue,
     NormalizedSourceFile,
+    make_candidate_binding,
     make_span,
     parse_jdbc_url,
     resolve_placeholders,
@@ -67,8 +67,8 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
 
     adapter_name = "liberty-jpa"
 
-    def __init__(self, xml_parser: XmlConfigParser | None = None) -> None:
-        self._xml = xml_parser or ExpatXmlConfigParser()
+    def __init__(self, xml_parser: XmlConfigParser) -> None:
+        self._xml = xml_parser
 
     def extract_bindings(self, ctx: ComponentBindingInput) -> list[CandidateDatastoreBinding]:
         rules = ctx.rules
@@ -76,8 +76,8 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
         persistence_xmls = [f for f in ctx.files if f.name in rules.jpa.persistence_xml_names]
 
         pu_decls = self._parse_persistence_units(persistence_xmls, rules)
-        ctx.shared_cache["jpa_persistence_units"] = pu_decls
-        ctx.shared_cache["jpa_mapping_files"] = [mf for pu in pu_decls for mf in pu.mapping_files]
+        ctx.cache.jpa_persistence_units = pu_decls
+        ctx.cache.jpa_mapping_files = [mf for pu in pu_decls for mf in pu.mapping_files]
 
         liberty_ds = self._parse_liberty_datasources(
             server_xmls, ctx.env_map, ctx.bootstrap_vars, rules
@@ -404,6 +404,77 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
                 )
         return units
 
+    @staticmethod
+    def _resolve_jndi_candidates(
+        *,
+        repo_id: str,
+        jndi_name: str,
+        binding_name: str,
+        matches: list[_LibertyDataSourceCandidate],
+        persistence_unit: _PersistenceUnitDecl | None = None,
+    ) -> CandidateDatastoreBinding:
+        pu_name = persistence_unit.unit_name if persistence_unit else None
+        base_file_ids = {persistence_unit.file_id} if persistence_unit else set()
+        base_spans = [persistence_unit.span] if persistence_unit else []
+        listed_classes = set(persistence_unit.listed_classes) if persistence_unit else None
+        exclude_unlisted = persistence_unit.exclude_unlisted if persistence_unit else False
+        schema_gen_spans = list(persistence_unit.schema_gen_spans) if persistence_unit else None
+
+        distinct_targets = {
+            (
+                m.status,
+                m.kind,
+                m.host,
+                (m.database_name or "").lower() or None,
+                tuple(m.unresolved_placeholders),
+            )
+            for m in matches
+        }
+        if len(distinct_targets) > 1:
+            return make_candidate_binding(
+                repo_id=repo_id,
+                binding_name=binding_name,
+                datastore_key=f"ambiguous:{repo_id}:{jndi_name}",
+                kind="unknown",
+                resolution_status="ambiguous",
+                resolution_reason="conflicting_datasources",
+                jndi_name=jndi_name,
+                persistence_unit=pu_name,
+                raw_locator=jndi_name,
+                file_ids={*base_file_ids, *(m.file_id for m in matches)},
+                spans=[*base_spans, *(sp for m in matches for sp in m.spans)],
+                listed_classes=listed_classes,
+                exclude_unlisted_classes=exclude_unlisted,
+                schema_gen_spans=schema_gen_spans,
+            )
+
+        chosen = matches[0]
+        ds_key = (
+            None
+            if chosen.status == "resolved" and chosen.host and chosen.database_name
+            else f"{chosen.status}:{repo_id}:{jndi_name}"
+        )
+        return make_candidate_binding(
+            repo_id=repo_id,
+            binding_name=binding_name,
+            datastore_key=ds_key,
+            kind=chosen.kind,
+            host=chosen.host,
+            port=chosen.port,
+            database_name=chosen.database_name,
+            resolution_status=chosen.status,
+            resolution_reason=chosen.reason,
+            jndi_name=jndi_name,
+            persistence_unit=pu_name,
+            raw_locator=chosen.raw_locator,
+            unresolved_placeholders=list(chosen.unresolved_placeholders),
+            file_ids={*base_file_ids, chosen.file_id},
+            spans=[*base_spans, *chosen.spans],
+            listed_classes=listed_classes,
+            exclude_unlisted_classes=exclude_unlisted,
+            schema_gen_spans=schema_gen_spans,
+        )
+
     def _resolve_bindings(
         self,
         repo_id: str,
@@ -422,22 +493,16 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
                     matches = by_jndi.get(pu.jndi_name, [])
                     if not matches:
                         bindings.append(
-                            CandidateDatastoreBinding(
+                            make_candidate_binding(
                                 repo_id=repo_id,
                                 binding_name=pu.unit_name,
                                 datastore_key=f"unresolved:{repo_id}:{pu.jndi_name}",
                                 kind="unknown",
-                                host=None,
-                                port=None,
-                                database_name=None,
-                                canonical_database_name=None,
-                                container_name=None,
                                 resolution_status="unresolved",
                                 resolution_reason="unconfigured_jndi",
                                 jndi_name=pu.jndi_name,
                                 persistence_unit=pu.unit_name,
                                 raw_locator=pu.jndi_name,
-                                unresolved_placeholders=[],
                                 file_ids={pu.file_id},
                                 spans=[pu.span],
                                 listed_classes=set(pu.listed_classes),
@@ -446,73 +511,13 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
                             )
                         )
                         continue
-
-                    distinct_targets = {
-                        (
-                            m.status,
-                            m.kind,
-                            m.host,
-                            (m.database_name or "").lower() or None,
-                            tuple(m.unresolved_placeholders),
-                        )
-                        for m in matches
-                    }
-                    if len(distinct_targets) > 1:
-                        bindings.append(
-                            CandidateDatastoreBinding(
-                                repo_id=repo_id,
-                                binding_name=pu.unit_name,
-                                datastore_key=f"ambiguous:{repo_id}:{pu.jndi_name}",
-                                kind="unknown",
-                                host=None,
-                                port=None,
-                                database_name=None,
-                                canonical_database_name=None,
-                                container_name=None,
-                                resolution_status="ambiguous",
-                                resolution_reason="conflicting_datasources",
-                                jndi_name=pu.jndi_name,
-                                persistence_unit=pu.unit_name,
-                                raw_locator=pu.jndi_name,
-                                unresolved_placeholders=[],
-                                file_ids={pu.file_id, *(m.file_id for m in matches)},
-                                spans=[pu.span, *(sp for m in matches for sp in m.spans)],
-                                listed_classes=set(pu.listed_classes),
-                                exclude_unlisted_classes=pu.exclude_unlisted,
-                                schema_gen_spans=list(pu.schema_gen_spans),
-                            )
-                        )
-                        continue
-
-                    chosen = matches[0]
-                    canon_db = chosen.database_name.lower() if chosen.database_name else None
-                    ds_key = (
-                        f"{chosen.kind}:{chosen.host}:{canon_db}"
-                        if chosen.status == "resolved" and chosen.host and canon_db
-                        else f"{chosen.status}:{repo_id}:{pu.jndi_name}"
-                    )
                     bindings.append(
-                        CandidateDatastoreBinding(
+                        self._resolve_jndi_candidates(
                             repo_id=repo_id,
-                            binding_name=pu.unit_name,
-                            datastore_key=ds_key,
-                            kind=chosen.kind,
-                            host=chosen.host,
-                            port=chosen.port,
-                            database_name=chosen.database_name,
-                            canonical_database_name=canon_db,
-                            container_name=None,
-                            resolution_status=chosen.status,
-                            resolution_reason=chosen.reason,
                             jndi_name=pu.jndi_name,
-                            persistence_unit=pu.unit_name,
-                            raw_locator=chosen.raw_locator,
-                            unresolved_placeholders=list(chosen.unresolved_placeholders),
-                            file_ids={pu.file_id, chosen.file_id},
-                            spans=[pu.span, *chosen.spans],
-                            listed_classes=set(pu.listed_classes),
-                            exclude_unlisted_classes=pu.exclude_unlisted,
-                            schema_gen_spans=list(pu.schema_gen_spans),
+                            binding_name=pu.unit_name,
+                            matches=matches,
+                            persistence_unit=pu,
                         )
                     )
                 elif pu.jdbc_url:
@@ -522,24 +527,17 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
                         and parsed_url.host
                         and parsed_url.database_name
                     ):
-                        canon_db = parsed_url.database_name.lower()
                         bindings.append(
-                            CandidateDatastoreBinding(
+                            make_candidate_binding(
                                 repo_id=repo_id,
                                 binding_name=pu.unit_name,
-                                datastore_key=f"{parsed_url.kind}:{parsed_url.host}:{canon_db}",
                                 kind=parsed_url.kind,
                                 host=parsed_url.host,
                                 port=parsed_url.port,
                                 database_name=parsed_url.database_name,
-                                canonical_database_name=canon_db,
-                                container_name=None,
                                 resolution_status="resolved",
-                                resolution_reason=None,
-                                jndi_name=None,
                                 persistence_unit=pu.unit_name,
                                 raw_locator=pu.jdbc_url,
-                                unresolved_placeholders=[],
                                 file_ids={pu.file_id},
                                 spans=[pu.span],
                                 listed_classes=set(pu.listed_classes),
@@ -549,24 +547,19 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
                         )
                     else:
                         bindings.append(
-                            CandidateDatastoreBinding(
+                            make_candidate_binding(
                                 repo_id=repo_id,
                                 binding_name=pu.unit_name,
-                                datastore_key=f"unsupported:{repo_id}:{pu.unit_name}",
                                 kind=parsed_url.kind,
                                 host=parsed_url.host,
                                 port=parsed_url.port,
                                 database_name=parsed_url.database_name,
-                                canonical_database_name=None,
-                                container_name=None,
                                 resolution_status="unsupported",
                                 resolution_reason=(
                                     parsed_url.reason or "unsupported_datasource_url"
                                 ),
-                                jndi_name=None,
                                 persistence_unit=pu.unit_name,
                                 raw_locator=pu.jdbc_url,
-                                unresolved_placeholders=[],
                                 file_ids={pu.file_id},
                                 spans=[pu.span],
                                 listed_classes=set(pu.listed_classes),
@@ -576,22 +569,13 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
                         )
                 else:
                     bindings.append(
-                        CandidateDatastoreBinding(
+                        make_candidate_binding(
                             repo_id=repo_id,
                             binding_name=pu.unit_name,
-                            datastore_key=f"unresolved:{repo_id}:{pu.unit_name}",
                             kind="unknown",
-                            host=None,
-                            port=None,
-                            database_name=None,
-                            canonical_database_name=None,
-                            container_name=None,
                             resolution_status="unresolved",
                             resolution_reason="missing_datasource_reference",
-                            jndi_name=None,
                             persistence_unit=pu.unit_name,
-                            raw_locator=None,
-                            unresolved_placeholders=[],
                             file_ids={pu.file_id},
                             spans=[pu.span],
                             listed_classes=set(pu.listed_classes),
@@ -603,65 +587,12 @@ class LibertyJpaBindingAdapter(DatabaseBindingAdapter):
 
         # Direct <dataSource> in server.xml without persistence.xml (for example, raw JDBC).
         for jndi, matches in sorted(by_jndi.items()):
-            distinct_targets = {
-                (
-                    m.status,
-                    m.kind,
-                    m.host,
-                    (m.database_name or "").lower() or None,
-                    tuple(m.unresolved_placeholders),
-                )
-                for m in matches
-            }
-            if len(distinct_targets) > 1:
-                bindings.append(
-                    CandidateDatastoreBinding(
-                        repo_id=repo_id,
-                        binding_name=jndi,
-                        datastore_key=f"ambiguous:{repo_id}:{jndi}",
-                        kind="unknown",
-                        host=None,
-                        port=None,
-                        database_name=None,
-                        canonical_database_name=None,
-                        container_name=None,
-                        resolution_status="ambiguous",
-                        resolution_reason="conflicting_datasources",
-                        jndi_name=jndi,
-                        persistence_unit=None,
-                        raw_locator=jndi,
-                        unresolved_placeholders=[],
-                        file_ids={m.file_id for m in matches},
-                        spans=[sp for m in matches for sp in m.spans],
-                    )
-                )
-                continue
-            chosen = matches[0]
-            canon_db = chosen.database_name.lower() if chosen.database_name else None
-            ds_key = (
-                f"{chosen.kind}:{chosen.host}:{canon_db}"
-                if chosen.status == "resolved" and chosen.host and canon_db
-                else f"{chosen.status}:{repo_id}:{jndi}"
-            )
             bindings.append(
-                CandidateDatastoreBinding(
+                self._resolve_jndi_candidates(
                     repo_id=repo_id,
-                    binding_name=jndi,
-                    datastore_key=ds_key,
-                    kind=chosen.kind,
-                    host=chosen.host,
-                    port=chosen.port,
-                    database_name=chosen.database_name,
-                    canonical_database_name=canon_db,
-                    container_name=None,
-                    resolution_status=chosen.status,
-                    resolution_reason=chosen.reason,
                     jndi_name=jndi,
-                    persistence_unit=None,
-                    raw_locator=chosen.raw_locator,
-                    unresolved_placeholders=list(chosen.unresolved_placeholders),
-                    file_ids={chosen.file_id},
-                    spans=list(chosen.spans),
+                    binding_name=jndi,
+                    matches=matches,
                 )
             )
         return bindings

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -20,8 +21,9 @@ from sqlglot.tokens import Token, TokenType
 
 from migration_assistant.application.ports.database_extraction import (
     ComposeConfigParser,
+    JpqlQueryParser,
     KeyValueConfigParser,
-    QuerySyntaxParser,
+    SqlQueryParser,
     XmlConfigParser,
 )
 from migration_assistant.domain.database import (
@@ -33,9 +35,10 @@ from migration_assistant.domain.database import (
     KeyValueEntry,
     SqlTableRef,
     XmlElement,
-    load_database_rules,
     make_span,
 )
+
+logger = logging.getLogger(__name__)
 
 _DB2_ISOLATION_SUFFIX_RE = re.compile(r"\s+WITH\s+(?:UR|CS|RS|RR)\s*$", re.IGNORECASE)
 _DB2_TABLESPACE_CLAUSE_RE = re.compile(
@@ -45,6 +48,10 @@ _DB2_TABLESPACE_CLAUSE_RE = re.compile(
 _IDENT_VALID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]*$")
 _CONTROL_HEADS = frozenset({"SET", "COMMIT", "ROLLBACK", "TERMINATE", "GRANT", "REVOKE", "ECHO"})
 _DDL_SKIP_MODIFIERS = frozenset({"IF", "NOT", "EXISTS", "ONLY", "TEMPORARY", "TEMP", "GLOBAL"})
+
+
+def _normalize_newlines(content: str) -> str:
+    return content.replace("\r\n", "\n").replace("\r", "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -112,16 +119,20 @@ def _normalize_jpql_for_sqlglot(jpql: str) -> str:
     return norm
 
 
-class SqlglotQueryParser(QuerySyntaxParser):
-    """SQL and JPQL syntax parser powered by ``sqlglot`` (comment-safe AST + scope resolution)."""
+class SqlglotSqlQueryParser(SqlQueryParser):
+    """SQL syntax parser powered by ``sqlglot`` (comment-safe AST + scope resolution)."""
 
     def split_script(self, content: str) -> list[tuple[str, int, int]]:
-        normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+        normalized = _normalize_newlines(content)
         if not normalized.strip():
             return []
         try:
             tokens = sqlglot.tokenize(normalized)
-        except SqlglotError:
+        except SqlglotError as exc:
+            logger.warning(
+                "sqlglot failed to tokenize SQL script; returning full script as one statement: %s",
+                exc,
+            )
             line_count = max(1, normalized.count("\n") + 1)
             return [(normalized.strip(), 1, line_count)]
 
@@ -159,7 +170,8 @@ class SqlglotQueryParser(QuerySyntaxParser):
             return None
         try:
             tokens = [t for t in sqlglot.tokenize(raw) if t.token_type != TokenType.SEMICOLON]
-        except SqlglotError:
+        except SqlglotError as exc:
+            logger.warning("sqlglot failed to tokenize SQL statement: %s", exc)
             return AnalyzedQuery(access_kind="unknown", operation="unresolved_sql", tables=())
 
         if not tokens:
@@ -195,7 +207,11 @@ class SqlglotQueryParser(QuerySyntaxParser):
 
         try:
             node = sqlglot.parse_one(stmt_body, error_level=sqlglot.ErrorLevel.IGNORE)
-        except SqlglotError:
+        except SqlglotError as exc:
+            logger.warning(
+                "sqlglot failed to parse SQL statement; falling back to tokens: %s",
+                exc,
+            )
             return self._fallback_from_tokens(tokens, is_script_file=is_script_file)
 
         if isinstance(node, exp.Values):
@@ -282,7 +298,14 @@ class SqlglotQueryParser(QuerySyntaxParser):
             cte_names = {
                 cte.alias_or_name.lower() for cte in node.find_all(exp.CTE) if cte.alias_or_name
             }
-            scopes = traverse_scope(node)
+            try:
+                scopes = traverse_scope(node)
+            except Exception as exc:  # pragma: no cover - defensive guard for sqlglot optimizer
+                logger.warning(
+                    "sqlglot traverse_scope failed; falling back to AST table scan: %s",
+                    exc,
+                )
+                scopes = []
             raw_tables = (
                 [t for sc in scopes for t in sc.tables]
                 if scopes
@@ -307,6 +330,10 @@ class SqlglotQueryParser(QuerySyntaxParser):
             )
 
         if isinstance(node, exp.Command):
+            logger.warning(
+                "sqlglot parsed SQL statement as exp.Command; falling back to tokens (head=%s)",
+                head,
+            )
             return self._fallback_from_tokens(tokens, is_script_file=is_script_file)
 
         return AnalyzedQuery(access_kind="unknown", operation="unresolved_sql", tables=())
@@ -320,6 +347,12 @@ class SqlglotQueryParser(QuerySyntaxParser):
         """Fallback for vendor-specific DDL commands when sqlglot produces exp.Command."""
         head = tokens[0].text.upper()
         second = tokens[1].text.upper() if len(tokens) > 1 else ""
+        logger.warning(
+            "Using token fallback for SQL statement (head=%s, second=%s, is_script_file=%s)",
+            head,
+            second,
+            is_script_file,
+        )
         if head in {"CREATE", "ALTER", "DROP", "TRUNCATE"}:
             if second == "TABLE" or (head == "TRUNCATE" and second != "TABLE"):
                 pos = 2 if second == "TABLE" else 1
@@ -343,6 +376,10 @@ class SqlglotQueryParser(QuerySyntaxParser):
             return AnalyzedQuery(access_kind="init", operation="sql_ddl", tables=())
         return AnalyzedQuery(access_kind="unknown", operation="unresolved_sql", tables=())
 
+
+class SqlglotJpqlQueryParser(JpqlQueryParser):
+    """JPQL syntax parser powered by ``sqlglot`` against mapped JPA entities."""
+
     def analyze_jpql(
         self,
         jpql: str,
@@ -359,7 +396,8 @@ class SqlglotQueryParser(QuerySyntaxParser):
         normalized = _normalize_jpql_for_sqlglot(raw)
         try:
             node = sqlglot.parse_one(normalized, error_level=sqlglot.ErrorLevel.IGNORE)
-        except SqlglotError:
+        except SqlglotError as exc:
+            logger.warning("sqlglot failed to parse JPQL statement: %s", exc)
             return JpqlResolution("unknown", "unresolved_jpql", (), ())
 
         if isinstance(node, exp.Command):
@@ -467,7 +505,7 @@ class JavaPropertiesConfigParser(KeyValueConfigParser):
     """Java ``.properties`` parser backed by ``javaproperties`` with 1-based line tracking."""
 
     def parse(self, content: str) -> list[KeyValueEntry]:
-        normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+        normalized = _normalize_newlines(content)
         entries: list[KeyValueEntry] = []
         current_line = 1
         for element in javaproperties.parse(io.StringIO(normalized)):
@@ -509,10 +547,17 @@ class DotenvConfigParser(KeyValueConfigParser):
     """``.env`` parser backed by ``python-dotenv`` (``dotenv.parser.parse_stream``)."""
 
     def parse(self, content: str) -> list[KeyValueEntry]:
-        normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+        normalized = _normalize_newlines(content)
         entries: list[KeyValueEntry] = []
         for binding in parse_dotenv_stream(io.StringIO(normalized)):
-            if binding.error or not binding.key or binding.value is None:
+            if binding.error:
+                logger.warning(
+                    "Skipping invalid .env binding on line %s: %s",
+                    binding.original.line,
+                    binding.original.string.strip(),
+                )
+                continue
+            if not binding.key or binding.value is None:
                 continue
             start_line = max(1, binding.original.line)
             spanned_newlines = binding.original.string.rstrip("\n").count("\n")
@@ -577,7 +622,8 @@ class ExpatXmlConfigParser(XmlConfigParser):
         parser.CharacterDataHandler = char_data
         try:
             parser.Parse(content.lstrip("\ufeff"), True)
-        except expat.ExpatError:
+        except expat.ExpatError as exc:
+            logger.warning("expat failed to parse XML configuration: %s", exc)
             return None
         return root[0] if root else None
 
@@ -622,12 +668,12 @@ class PyYamlComposeParser(ComposeConfigParser):
         repo_id: str,
         commit_sha: str,
         path: str,
-        rules: DatabaseRulesCatalog | None = None,
+        rules: DatabaseRulesCatalog,
     ) -> list[ComposeDatastoreService]:
-        catalog = rules or load_database_rules()
         try:
             loaded = yaml.load(content, Loader=_LineLoader)
-        except yaml.YAMLError:
+        except yaml.YAMLError as exc:
+            logger.warning("PyYAML failed to parse Compose YAML (%s): %s", path, exc)
             return []
         if not isinstance(loaded, dict):
             return []
@@ -666,7 +712,7 @@ class PyYamlComposeParser(ComposeConfigParser):
             kind: str | None = None
             db_name: str | None = None
             lower_check = f"{svc_name.lower()} {container.lower()} {image}"
-            for matcher in catalog.docker_compose.datastores:
+            for matcher in rules.docker_compose.datastores:
                 has_keyword = any(kw.lower() in lower_check for kw in matcher.keywords)
                 has_indicator_env = any(ek in env_dict for ek in matcher.indicator_env_keys)
                 if has_keyword or has_indicator_env:

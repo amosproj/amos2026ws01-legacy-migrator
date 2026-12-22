@@ -9,6 +9,7 @@ Coordinates registered ``DatabaseBindingAdapter``, ``DatabaseAccessAdapter``, an
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -32,11 +33,13 @@ from migration_assistant.domain.database import (
     ComponentAccessInput,
     ComponentAccessOutput,
     ComponentBindingInput,
+    ComponentExtractionCache,
     ComposeDatastoreService,
     DatabaseRulesCatalog,
     EnvValue,
     NormalizedSourceFile,
-    load_database_rules,
+    make_candidate_binding,
+    make_datastore_key,
     make_span,
 )
 from migration_assistant.domain.sources import SourceFile
@@ -53,21 +56,35 @@ from shared_contracts.records import (
     SymbolObservationFact,
     TableContext,
     TableNamingSource,
+    TableResourceKind,
     UnresolvedSymbolObservationFact,
 )
 from shared_contracts.source_file import source_lines
+
+logger = logging.getLogger(__name__)
 
 DATABASE_EXTRACTOR = Extractor(name="database-access", version="1.0.0")
 
 type EntityFact = (
     SymbolObservationFact | ExternalSymbolObservationFact | UnresolvedSymbolObservationFact
 )
+type ModuleKey = tuple[str, str]
 
 _NAMING_PRIORITY: dict[TableNamingSource, int] = {
     "jpa_default": 0,
     "sql": 1,
+    "nosql_default": 1,
+    "config": 1,
+    "annotation": 2,
     "explicit": 2,
 }
+
+_MODULE_BUILD_MARKERS: frozenset[str] = frozenset({"pom.xml", "build.gradle", "build.gradle.kts"})
+_SOURCE_LAYOUT_SUFFIXES: tuple[str, ...] = (
+    "src/main/resources",
+    "src/main/webapp",
+    "webcontent",
+)
 
 
 def _sha256_json(value: Any) -> str:
@@ -96,6 +113,56 @@ def _evidence_lists(spans: Sequence[SourceSpan]) -> tuple[list[SourceSpan], list
     locators = sorted({evidence_locator_for_span(sp) for sp in clean_spans})
     ev_ids = sorted({evidence_id_for_locator(loc) for loc in locators})
     return clean_spans, ev_ids, locators
+
+
+def _normalize_dir(posix_path: PurePosixPath) -> str:
+    parent = posix_path.as_posix()
+    return "" if parent == "." else parent
+
+
+def _collect_module_roots(
+    all_paths_in_repo: Sequence[str],
+    *,
+    rules: DatabaseRulesCatalog,
+) -> list[str]:
+    persistence_xml_names = {name.lower() for name in rules.jpa.persistence_xml_names}
+    roots: set[str] = set()
+    for raw_path in all_paths_in_repo:
+        norm = normalize_path(raw_path)
+        p = PurePosixPath(norm)
+        name_lower = p.name.lower()
+        if name_lower in _MODULE_BUILD_MARKERS:
+            roots.add(_normalize_dir(p.parent))
+        elif name_lower in persistence_xml_names and p.parent.name.lower() == "meta-inf":
+            ancestor = p.parent.parent
+            ancestor_str = _normalize_dir(ancestor)
+            ancestor_lower = ancestor_str.lower()
+            for suffix in _SOURCE_LAYOUT_SUFFIXES:
+                if ancestor_lower == suffix:
+                    ancestor_str = ""
+                    break
+                if ancestor_lower.endswith(f"/{suffix}"):
+                    ancestor_str = ancestor_str[: -(len(suffix) + 1)]
+                    break
+            roots.add(ancestor_str)
+    return sorted(roots, key=lambda r: (len(r), r), reverse=True)
+
+
+def _detect_module_root(
+    path: str,
+    all_paths_in_repo: Sequence[str],
+    *,
+    rules: DatabaseRulesCatalog,
+) -> str:
+    """Return nearest enclosing module root only when a repo has multiple module roots."""
+    roots = _collect_module_roots(all_paths_in_repo, rules=rules)
+    if len(roots) <= 1:
+        return ""
+    norm = normalize_path(path)
+    for root in roots:
+        if not root or norm == root or norm.startswith(f"{root}/"):
+            return root
+    return ""
 
 
 def _normalize_sources(
@@ -211,6 +278,7 @@ class _TableAccumulator:
     schema_name: str | None
     naming_source: TableNamingSource
     resolution_status: DatastoreResolutionStatus
+    resource_kind: TableResourceKind = "table"
     entity_names: set[str] = field(default_factory=set)
     spans: list[SourceSpan] = field(default_factory=list)
 
@@ -222,12 +290,15 @@ class _TableAccumulator:
         naming_source: TableNamingSource,
         entity_name: str | None,
         spans: Iterable[SourceSpan],
+        resource_kind: TableResourceKind = "table",
     ) -> None:
-        if _NAMING_PRIORITY[naming_source] > _NAMING_PRIORITY[self.naming_source]:
+        if _NAMING_PRIORITY.get(naming_source, 0) > _NAMING_PRIORITY.get(self.naming_source, 0):
             self.name = name
             self.naming_source = naming_source
         if schema_name and not self.schema_name:
             self.schema_name = schema_name
+        if self.resource_kind in ("table", "unknown") and resource_kind != "table":
+            self.resource_kind = resource_kind
         if entity_name:
             self.entity_names.add(entity_name)
         self.spans.extend(spans)
@@ -241,12 +312,12 @@ class DatabaseAccessExtractor:
         *,
         properties_parser: KeyValueConfigParser,
         env_parser: KeyValueConfigParser,
+        rules: DatabaseRulesCatalog,
         compose_adapter: ComposeDatastoreAdapter | None = None,
         binding_adapters: Sequence[DatabaseBindingAdapter] = (),
         access_adapters: Sequence[DatabaseAccessAdapter] = (),
-        rules: DatabaseRulesCatalog | None = None,
     ) -> None:
-        self._rules = rules or load_database_rules()
+        self._rules = rules
         self._properties_parser = properties_parser
         self._env_parser = env_parser
         self._compose_adapter = compose_adapter
@@ -295,6 +366,77 @@ class DatabaseAccessExtractor:
         )
 
         # 1. Discover container datastores via ComposeDatastoreAdapter (if registered).
+        compose_services, compose_by_host = self._index_compose_services(
+            norm_sources, allowed_compose
+        )
+
+        # 2. Group files by (repo_id, module_root) and run registered adapters per module.
+        by_repo: dict[str, list[NormalizedSourceFile]] = defaultdict(list)
+        for src in norm_sources:
+            by_repo[src.repo_id].append(src)
+
+        module_files: dict[ModuleKey, list[NormalizedSourceFile]] = defaultdict(list)
+        for repo_id, repo_files in sorted(by_repo.items()):
+            all_paths = [f.path for f in repo_files]
+            for src in repo_files:
+                mod_root = _detect_module_root(src.path, all_paths, rules=self._rules)
+                module_files[(repo_id, mod_root)].append(src)
+
+        module_bindings: dict[ModuleKey, list[CandidateDatastoreBinding]] = {}
+        module_access: dict[ModuleKey, ComponentAccessOutput] = {}
+        bootstrap_names = set(self._rules.liberty.bootstrap_file_names)
+
+        for mod_key, comp_files in sorted(module_files.items()):
+            repo_id, mod_root = mod_key
+            comp_bindings, combined_access = self._run_module_adapters(
+                snapshot_id=clean_snapshot_id,
+                repo_id=repo_id,
+                module_root=mod_root,
+                comp_files=comp_files,
+                bootstrap_names=bootstrap_names,
+            )
+            module_bindings[mod_key] = comp_bindings
+            module_access[mod_key] = combined_access
+
+        # 3. Reconcile container hostnames and hostless standalone SQL components.
+        self._reconcile_compose_and_hostless_bindings(
+            module_bindings, compose_services, compose_by_host
+        )
+
+        # 4. Assemble DatastoreContext, DatastoreBindingContext, TableContext, DatabaseAccessFact.
+        datastore_accum = self._assemble_datastore_accumulators(clean_snapshot_id, module_bindings)
+        binding_records: list[DatastoreBindingContext] = []
+        table_accum: dict[tuple[str, str], _TableAccumulator] = {}
+        raw_accesses: list[dict[str, Any]] = []
+
+        for mod_key, comp_bindings in sorted(module_bindings.items()):
+            repo_id, _mod_root = mod_key
+            self._emit_module_facts(
+                snapshot_id=clean_snapshot_id,
+                repo_id=repo_id,
+                comp_bindings=comp_bindings,
+                comp_access=module_access[mod_key],
+                symbol_matcher=symbol_matcher,
+                datastore_accum=datastore_accum,
+                binding_records=binding_records,
+                table_accum=table_accum,
+                raw_accesses=raw_accesses,
+            )
+
+        # 5. Finalize DatastoreContext, TableContext, and deduplicated DatabaseAccessFact lists.
+        return self._finalize_graph(
+            snapshot_id=clean_snapshot_id,
+            datastore_accum=datastore_accum,
+            table_accum=table_accum,
+            binding_records=binding_records,
+            raw_accesses=raw_accesses,
+        )
+
+    def _index_compose_services(
+        self,
+        norm_sources: Sequence[NormalizedSourceFile],
+        allowed_compose: set[str] | None,
+    ) -> tuple[list[ComposeDatastoreService], dict[str, list[ComposeDatastoreService]]]:
         compose_services: list[ComposeDatastoreService] = (
             self._compose_adapter.extract_compose_datastores(
                 norm_sources,
@@ -309,136 +451,133 @@ class DatabaseAccessExtractor:
             compose_by_host[svc.container_name.lower()].append(svc)
             if svc.service_name.lower() != svc.container_name.lower():
                 compose_by_host[svc.service_name.lower()].append(svc)
+        return compose_services, compose_by_host
 
-        # 2. Run registered DatabaseBindingAdapters and DatabaseAccessAdapters per component.
-        by_repo: dict[str, list[NormalizedSourceFile]] = defaultdict(list)
-        for src in norm_sources:
-            by_repo[src.repo_id].append(src)
-
-        repo_bindings: dict[str, list[CandidateDatastoreBinding]] = {}
-        repo_access: dict[str, ComponentAccessOutput] = {}
-
-        bootstrap_names = set(self._rules.liberty.bootstrap_file_names)
-        for repo_id, comp_files in sorted(by_repo.items()):
-            env_map: dict[str, EnvValue] = {}
-            bootstrap_vars: dict[str, EnvValue] = {}
-            for src in comp_files:
-                if src.name.endswith(".env") or src.language == "env":
-                    for entry in self._env_parser.parse(src.content):
-                        env_map[entry.key] = EnvValue(
-                            value=entry.value,
-                            span=make_span(
-                                src.repo_id,
-                                src.commit_sha,
-                                src.path,
-                                entry.start_line,
-                                entry.end_line,
-                            ),
-                        )
-                elif src.name in bootstrap_names:
-                    for entry in self._properties_parser.parse(src.content):
-                        bootstrap_vars[entry.key] = EnvValue(
-                            value=entry.value,
-                            span=make_span(
-                                src.repo_id,
-                                src.commit_sha,
-                                src.path,
-                                entry.start_line,
-                                entry.end_line,
-                            ),
-                        )
-
-            shared_cache: dict[str, Any] = {}
-            binding_ctx = ComponentBindingInput(
-                snapshot_id=clean_snapshot_id,
-                repo_id=repo_id,
-                files=comp_files,
-                env_map=env_map,
-                bootstrap_vars=bootstrap_vars,
-                rules=self._rules,
-                shared_cache=shared_cache,
-            )
-
-            raw_candidates: list[CandidateDatastoreBinding] = []
-            for b_adapter in self._binding_adapters:
-                raw_candidates.extend(b_adapter.extract_bindings(binding_ctx))
-
-            primary_bindings = [b for b in raw_candidates if not b.standalone_fallback]
-            fallback_bindings = [b for b in raw_candidates if b.standalone_fallback]
-
-            access_ctx = ComponentAccessInput(
-                snapshot_id=clean_snapshot_id,
-                repo_id=repo_id,
-                files=comp_files,
-                bindings=primary_bindings or fallback_bindings,
-                rules=self._rules,
-                shared_cache=shared_cache,
-            )
-            combined_access = ComponentAccessOutput()
-            for a_adapter in self._access_adapters:
-                part = a_adapter.extract_access(access_ctx)
-                combined_access.mappings.extend(part.mappings)
-                combined_access.operations.extend(part.operations)
-
-            has_app_code_ops = bool(combined_access.mappings) or any(
-                op.enclosing_class is not None for op in combined_access.operations
-            )
-            if primary_bindings:
-                comp_bindings = primary_bindings
-            elif fallback_bindings and not has_app_code_ops:
-                comp_bindings = fallback_bindings
-            else:
-                comp_bindings = []
-
-            has_any_access = bool(combined_access.mappings) or any(
-                op.table_name is not None or op.enclosing_class is not None
-                for op in combined_access.operations
-            )
-            if not comp_bindings and has_any_access:
-                anchor_file = comp_files[0]
-                comp_bindings.append(
-                    CandidateDatastoreBinding(
-                        repo_id=repo_id,
-                        binding_name="unconfigured",
-                        datastore_key=f"unresolved:{repo_id}:unconfigured",
-                        kind="unknown",
-                        host=None,
-                        port=None,
-                        database_name=None,
-                        canonical_database_name=None,
-                        container_name=None,
-                        resolution_status="unresolved",
-                        resolution_reason="missing_datastore_configuration",
-                        jndi_name=None,
-                        persistence_unit=None,
-                        raw_locator=None,
-                        unresolved_placeholders=[],
-                        file_ids={anchor_file.file_id},
-                        spans=[
-                            make_span(
-                                anchor_file.repo_id,
-                                anchor_file.commit_sha,
-                                anchor_file.path,
-                                1,
-                                1,
-                            )
-                        ],
+    def _collect_module_env_and_vars(
+        self,
+        comp_files: Sequence[NormalizedSourceFile],
+        bootstrap_names: set[str],
+    ) -> tuple[dict[str, EnvValue], dict[str, EnvValue]]:
+        env_map: dict[str, EnvValue] = {}
+        bootstrap_vars: dict[str, EnvValue] = {}
+        for src in comp_files:
+            if src.name.endswith(".env") or src.language == "env":
+                for entry in self._env_parser.parse(src.content):
+                    env_map[entry.key] = EnvValue(
+                        value=entry.value,
+                        span=make_span(
+                            src.repo_id,
+                            src.commit_sha,
+                            src.path,
+                            entry.start_line,
+                            entry.end_line,
+                        ),
                     )
-                )
+            elif src.name in bootstrap_names:
+                for entry in self._properties_parser.parse(src.content):
+                    bootstrap_vars[entry.key] = EnvValue(
+                        value=entry.value,
+                        span=make_span(
+                            src.repo_id,
+                            src.commit_sha,
+                            src.path,
+                            entry.start_line,
+                            entry.end_line,
+                        ),
+                    )
+        return env_map, bootstrap_vars
 
-            repo_bindings[repo_id] = comp_bindings
-            repo_access[repo_id] = combined_access
+    def _run_module_adapters(
+        self,
+        *,
+        snapshot_id: str,
+        repo_id: str,
+        module_root: str,
+        comp_files: list[NormalizedSourceFile],
+        bootstrap_names: set[str],
+    ) -> tuple[list[CandidateDatastoreBinding], ComponentAccessOutput]:
+        env_map, bootstrap_vars = self._collect_module_env_and_vars(comp_files, bootstrap_names)
+        cache = ComponentExtractionCache()
 
-        # 3. Reconcile container hostnames and hostless standalone SQL components.
-        self._reconcile_compose_and_hostless_bindings(
-            repo_bindings, compose_services, compose_by_host
+        binding_ctx = ComponentBindingInput(
+            snapshot_id=snapshot_id,
+            repo_id=repo_id,
+            files=comp_files,
+            env_map=env_map,
+            bootstrap_vars=bootstrap_vars,
+            rules=self._rules,
+            cache=cache,
+            module_root=module_root,
         )
 
-        # 4. Assemble DatastoreContext, DatastoreBindingContext, TableContext, DatabaseAccessFact.
+        raw_candidates: list[CandidateDatastoreBinding] = []
+        for b_adapter in self._binding_adapters:
+            raw_candidates.extend(b_adapter.extract_bindings(binding_ctx))
+
+        primary_bindings = [b for b in raw_candidates if not b.standalone_fallback]
+        fallback_bindings = [b for b in raw_candidates if b.standalone_fallback]
+
+        access_ctx = ComponentAccessInput(
+            snapshot_id=snapshot_id,
+            repo_id=repo_id,
+            files=comp_files,
+            bindings=primary_bindings or fallback_bindings,
+            rules=self._rules,
+            cache=cache,
+            module_root=module_root,
+        )
+        combined_access = ComponentAccessOutput()
+        for a_adapter in self._access_adapters:
+            part = a_adapter.extract_access(access_ctx)
+            combined_access.mappings.extend(part.mappings)
+            combined_access.operations.extend(part.operations)
+
+        has_app_code_ops = bool(combined_access.mappings) or any(
+            op.enclosing_class is not None for op in combined_access.operations
+        )
+        if primary_bindings:
+            comp_bindings = primary_bindings
+        elif fallback_bindings and not has_app_code_ops:
+            comp_bindings = fallback_bindings
+        else:
+            comp_bindings = []
+
+        has_any_access = bool(combined_access.mappings) or any(
+            op.table_name is not None or op.enclosing_class is not None
+            for op in combined_access.operations
+        )
+        if not comp_bindings and has_any_access:
+            anchor_file = comp_files[0]
+            comp_bindings.append(
+                make_candidate_binding(
+                    repo_id=repo_id,
+                    binding_name="unconfigured",
+                    kind="unknown",
+                    resolution_status="unresolved",
+                    resolution_reason="missing_datastore_configuration",
+                    file_ids={anchor_file.file_id},
+                    spans=[
+                        make_span(
+                            anchor_file.repo_id,
+                            anchor_file.commit_sha,
+                            anchor_file.path,
+                            1,
+                            1,
+                        )
+                    ],
+                )
+            )
+        return comp_bindings, combined_access
+
+    @staticmethod
+    def _assemble_datastore_accumulators(
+        snapshot_id: str,
+        module_bindings: Mapping[ModuleKey, list[CandidateDatastoreBinding]],
+    ) -> dict[str, dict[str, Any]]:
         datastore_accum: dict[str, dict[str, Any]] = {}
-        for repo_id, bindings in sorted(repo_bindings.items()):
+        for (repo_id, _mod_root), bindings in sorted(module_bindings.items()):
             for b in bindings:
-                ds_id = _sha256_json([clean_snapshot_id, "Datastore", b.datastore_key])
+                ds_id = _sha256_json([snapshot_id, "Datastore", b.datastore_key])
                 acc = datastore_accum.get(b.datastore_key)
                 if acc is None:
                     datastore_accum[b.datastore_key] = {
@@ -464,11 +603,95 @@ class DatabaseAccessExtractor:
                         acc["database_name"] = b.database_name
                     acc["unresolved_placeholders"].update(b.unresolved_placeholders)
                     acc["spans"].extend(b.spans)
+        return datastore_accum
 
-        binding_records: list[DatastoreBindingContext] = []
-        table_accum: dict[tuple[str, str], _TableAccumulator] = {}
-        raw_accesses: list[dict[str, Any]] = []
+    @staticmethod
+    def _select_binding(
+        snapshot_id: str,
+        repo_id: str,
+        bindings: list[CandidateDatastoreBinding],
+        datastore_accum: dict[str, dict[str, Any]],
+        *,
+        pu_hint: str | None = None,
+        entity_class: str | None = None,
+        fallback_span: SourceSpan,
+    ) -> CandidateDatastoreBinding:
+        if len(bindings) == 1:
+            return bindings[0]
+        if pu_hint:
+            exact = [
+                b for b in bindings if b.persistence_unit == pu_hint or b.binding_name == pu_hint
+            ]
+            if len(exact) == 1:
+                return exact[0]
+        if entity_class:
+            exclusive = [
+                b
+                for b in bindings
+                if entity_class in b.listed_classes and b.exclude_unlisted_classes
+            ]
+            if len(exclusive) == 1:
+                return exclusive[0]
+            listed = [b for b in bindings if entity_class in b.listed_classes]
+            if len(listed) == 1:
+                return listed[0]
+        distinct_ds = {b.datastore_key for b in bindings}
+        if len(distinct_ds) == 1:
+            return bindings[0]
 
+        amb_key = make_datastore_key(
+            status="ambiguous",
+            kind="unknown",
+            host=None,
+            canonical_database_name=None,
+            repo_id=repo_id,
+            binding_name="persistence-unit",
+        )
+        all_spans = [sp for b in bindings for sp in b.spans] or [fallback_span]
+        amb_binding = make_candidate_binding(
+            repo_id=repo_id,
+            binding_name="ambiguous-persistence-unit",
+            datastore_key=amb_key,
+            kind="unknown",
+            resolution_status="ambiguous",
+            resolution_reason="ambiguous_persistence_unit",
+            persistence_unit=pu_hint,
+            raw_locator=pu_hint,
+            file_ids={fid for b in bindings for fid in b.file_ids},
+            spans=all_spans,
+        )
+        if amb_key not in datastore_accum:
+            datastore_accum[amb_key] = {
+                "datastore_id": _sha256_json([snapshot_id, "Datastore", amb_key]),
+                "datastore_key": amb_key,
+                "kind": "unknown",
+                "host": None,
+                "port": None,
+                "database_name": None,
+                "canonical_database_name": None,
+                "container_name": None,
+                "repo_id": repo_id,
+                "resolution_status": "ambiguous",
+                "resolution_reason": "ambiguous_persistence_unit",
+                "raw_locator": pu_hint,
+                "unresolved_placeholders": set(),
+                "spans": list(all_spans),
+            }
+        return amb_binding
+
+    def _emit_module_facts(
+        self,
+        *,
+        snapshot_id: str,
+        repo_id: str,
+        comp_bindings: list[CandidateDatastoreBinding],
+        comp_access: ComponentAccessOutput,
+        symbol_matcher: _SymbolMatcher,
+        datastore_accum: dict[str, dict[str, Any]],
+        binding_records: list[DatastoreBindingContext],
+        table_accum: dict[tuple[str, str], _TableAccumulator],
+        raw_accesses: list[dict[str, Any]],
+    ) -> None:
         def _register_table(
             binding: CandidateDatastoreBinding,
             *,
@@ -477,6 +700,7 @@ class DatabaseAccessExtractor:
             naming_source: TableNamingSource,
             entity_name: str | None,
             spans: Sequence[SourceSpan],
+            resource_kind: TableResourceKind = "table",
         ) -> tuple[str, str]:
             canon = table_name.lower()
             key = (binding.datastore_key, canon)
@@ -489,6 +713,7 @@ class DatabaseAccessExtractor:
                     schema_name=schema_name,
                     naming_source=naming_source,
                     resolution_status=binding.resolution_status,
+                    resource_kind=resource_kind,
                     entity_names={entity_name} if entity_name else set(),
                     spans=list(spans),
                 )
@@ -499,86 +724,13 @@ class DatabaseAccessExtractor:
                     naming_source=naming_source,
                     entity_name=entity_name,
                     spans=spans,
+                    resource_kind=resource_kind,
                 )
-            t_id = _sha256_json([clean_snapshot_id, "Table", binding.datastore_key, canon])
+            t_id = _sha256_json([snapshot_id, "Table", binding.datastore_key, canon])
             return t_id, f"{binding.datastore_key}:{canon}"
-
-        def _select_binding(
-            repo_id: str,
-            bindings: list[CandidateDatastoreBinding],
-            *,
-            pu_hint: str | None = None,
-            entity_class: str | None = None,
-            fallback_span: SourceSpan,
-        ) -> CandidateDatastoreBinding:
-            if len(bindings) == 1:
-                return bindings[0]
-            if pu_hint:
-                exact = [
-                    b
-                    for b in bindings
-                    if b.persistence_unit == pu_hint or b.binding_name == pu_hint
-                ]
-                if len(exact) == 1:
-                    return exact[0]
-            if entity_class:
-                exclusive = [
-                    b
-                    for b in bindings
-                    if entity_class in b.listed_classes and b.exclude_unlisted_classes
-                ]
-                if len(exclusive) == 1:
-                    return exclusive[0]
-                listed = [b for b in bindings if entity_class in b.listed_classes]
-                if len(listed) == 1:
-                    return listed[0]
-            distinct_ds = {b.datastore_key for b in bindings}
-            if len(distinct_ds) == 1:
-                return bindings[0]
-
-            amb_key = f"ambiguous:{repo_id}:persistence-unit"
-            all_spans = [sp for b in bindings for sp in b.spans] or [fallback_span]
-            amb_binding = CandidateDatastoreBinding(
-                repo_id=repo_id,
-                binding_name="ambiguous-persistence-unit",
-                datastore_key=amb_key,
-                kind="unknown",
-                host=None,
-                port=None,
-                database_name=None,
-                canonical_database_name=None,
-                container_name=None,
-                resolution_status="ambiguous",
-                resolution_reason="ambiguous_persistence_unit",
-                jndi_name=None,
-                persistence_unit=pu_hint,
-                raw_locator=pu_hint,
-                unresolved_placeholders=[],
-                file_ids={fid for b in bindings for fid in b.file_ids},
-                spans=all_spans,
-            )
-            if amb_key not in datastore_accum:
-                datastore_accum[amb_key] = {
-                    "datastore_id": _sha256_json([clean_snapshot_id, "Datastore", amb_key]),
-                    "datastore_key": amb_key,
-                    "kind": "unknown",
-                    "host": None,
-                    "port": None,
-                    "database_name": None,
-                    "canonical_database_name": None,
-                    "container_name": None,
-                    "repo_id": repo_id,
-                    "resolution_status": "ambiguous",
-                    "resolution_reason": "ambiguous_persistence_unit",
-                    "raw_locator": pu_hint,
-                    "unresolved_placeholders": set(),
-                    "spans": list(all_spans),
-                }
-            return amb_binding
 
         def _add_access(
             *,
-            repo_id: str,
             binding: CandidateDatastoreBinding,
             access_kind: DatabaseAccessKind,
             operation: str,
@@ -593,7 +745,7 @@ class DatabaseAccessExtractor:
         ) -> None:
             ds_id = datastore_accum[binding.datastore_key]["datastore_id"]
             effective_file_id = file_id or compute_file_id(
-                clean_snapshot_id, source_span.repo_id, source_span.path
+                snapshot_id, source_span.repo_id, source_span.path
             )
             raw_accesses.append(
                 {
@@ -615,238 +767,245 @@ class DatabaseAccessExtractor:
                 }
             )
 
-        for repo_id, comp_bindings in sorted(repo_bindings.items()):
-            comp_access = repo_access[repo_id]
-
-            for b in comp_bindings:
-                ds_id = datastore_accum[b.datastore_key]["datastore_id"]
-                ev_spans, ev_ids, ev_locs = _evidence_lists(b.spans)
-                rec_id = _sha256_json(
-                    [
-                        clean_snapshot_id,
-                        "DatastoreBinding",
-                        repo_id,
-                        b.binding_name,
-                        b.datastore_key,
-                    ]
-                )
-                binding_records.append(
-                    DatastoreBindingContext(
-                        record_id=rec_id,
-                        repo_id=repo_id,
-                        datastore_id=ds_id,
-                        datastore_key=b.datastore_key,
-                        binding_name=b.binding_name,
-                        jndi_name=b.jndi_name,
-                        persistence_unit=b.persistence_unit,
-                        resolution_status=b.resolution_status,
-                        resolution_reason=b.resolution_reason,
-                        raw_locator=b.raw_locator,
-                        unresolved_placeholders=sorted(set(b.unresolved_placeholders)),
-                        file_ids=sorted(b.file_ids),
-                        evidence_spans=ev_spans,
-                        evidence_ids=ev_ids,
-                        evidence_locators=ev_locs,
-                    )
-                )
-
-            if not comp_bindings:
-                continue
-
-            # 4A. Register entity/document -> table/collection mappings (mapping_only).
-            entity_tables: dict[str, tuple[str, str, CandidateDatastoreBinding, SourceSpan]] = {}
-            primary_entity_names: list[str] = []
-            for mapping in comp_access.mappings:
-                b = _select_binding(
-                    repo_id,
-                    comp_bindings,
-                    pu_hint=mapping.persistence_unit_hint,
-                    entity_class=mapping.entity_name,
-                    fallback_span=mapping.source_span,
-                )
-                t_id, t_key = _register_table(
-                    b,
-                    table_name=mapping.table_name,
-                    schema_name=mapping.schema_name,
-                    naming_source=mapping.naming_source,
-                    entity_name=mapping.entity_name,
-                    spans=[mapping.source_span],
-                )
-                if mapping.is_primary_entity_table:
-                    entity_tables[mapping.entity_name] = (t_id, t_key, b, mapping.source_span)
-                    if mapping.entity_name not in primary_entity_names:
-                        primary_entity_names.append(mapping.entity_name)
-                    for alias_name in mapping.alias_entity_names:
-                        entity_tables[alias_name] = (t_id, t_key, b, mapping.source_span)
-
-                sym_obs_id = (
-                    symbol_matcher.match_class(
-                        mapping.enclosing_class_span.repo_id,
-                        mapping.enclosing_class_span.path,
-                        mapping.enclosing_class,
-                        mapping.enclosing_class_span,
-                    )
-                    if mapping.enclosing_class and mapping.enclosing_class_span
-                    else None
-                )
-                _add_access(
+        for b in comp_bindings:
+            ds_id = datastore_accum[b.datastore_key]["datastore_id"]
+            ev_spans, ev_ids, ev_locs = _evidence_lists(b.spans)
+            rec_id = _sha256_json(
+                [snapshot_id, "DatastoreBinding", repo_id, b.binding_name, b.datastore_key]
+            )
+            binding_records.append(
+                DatastoreBindingContext(
+                    record_id=rec_id,
                     repo_id=repo_id,
-                    binding=b,
-                    access_kind="mapping_only",
-                    operation=mapping.operation,
-                    source_span=mapping.source_span,
-                    extra_spans=mapping.extra_spans,
-                    table_id=t_id,
-                    table_key=t_key,
-                    symbol_observation_id=sym_obs_id,
-                    entity_name=mapping.entity_name,
+                    datastore_id=ds_id,
+                    datastore_key=b.datastore_key,
+                    binding_name=b.binding_name,
+                    jndi_name=b.jndi_name,
+                    persistence_unit=b.persistence_unit,
+                    resolution_status=b.resolution_status,
+                    resolution_reason=b.resolution_reason,
+                    raw_locator=b.raw_locator,
+                    unresolved_placeholders=sorted(set(b.unresolved_placeholders)),
+                    file_ids=sorted(b.file_ids),
+                    evidence_spans=ev_spans,
+                    evidence_ids=ev_ids,
+                    evidence_locators=ev_locs,
                 )
+            )
 
-            # 4B. Schema generation initialization settings (`drop-and-create`, `ddl-generation`).
-            for b in comp_bindings:
-                for sg_span in b.schema_gen_spans:
-                    mapped_for_binding = [
-                        (tid, tkey, cname, espan)
-                        for cname in sorted(primary_entity_names)
-                        for tid, tkey, eb, espan in [entity_tables[cname]]
-                        if eb.datastore_key == b.datastore_key
-                    ]
-                    if mapped_for_binding:
-                        for tid, tkey, cname, espan in mapped_for_binding:
-                            _add_access(
-                                repo_id=repo_id,
-                                binding=b,
-                                access_kind="init",
-                                operation="schema_generation",
-                                source_span=sg_span,
-                                extra_spans=[espan],
-                                table_id=tid,
-                                table_key=tkey,
-                                entity_name=cname,
-                            )
-                    else:
+        if not comp_bindings:
+            return
+
+        # 4A. Register entity/document -> table/collection mappings (mapping_only).
+        entity_tables: dict[str, tuple[str, str, CandidateDatastoreBinding, SourceSpan]] = {}
+        primary_entity_names: list[str] = []
+        for mapping in comp_access.mappings:
+            b = self._select_binding(
+                snapshot_id,
+                repo_id,
+                comp_bindings,
+                datastore_accum,
+                pu_hint=mapping.persistence_unit_hint,
+                entity_class=mapping.entity_name,
+                fallback_span=mapping.source_span,
+            )
+            t_id, t_key = _register_table(
+                b,
+                table_name=mapping.table_name,
+                schema_name=mapping.schema_name,
+                naming_source=mapping.naming_source,
+                entity_name=mapping.entity_name,
+                spans=[mapping.source_span],
+                resource_kind=getattr(mapping, "resource_kind", "table"),
+            )
+            if mapping.is_primary_entity_table:
+                entity_tables[mapping.entity_name] = (t_id, t_key, b, mapping.source_span)
+                if mapping.entity_name not in primary_entity_names:
+                    primary_entity_names.append(mapping.entity_name)
+                for alias_name in mapping.alias_entity_names:
+                    entity_tables[alias_name] = (t_id, t_key, b, mapping.source_span)
+
+            sym_obs_id = (
+                symbol_matcher.match_class(
+                    mapping.enclosing_class_span.repo_id,
+                    mapping.enclosing_class_span.path,
+                    mapping.enclosing_class,
+                    mapping.enclosing_class_span,
+                )
+                if mapping.enclosing_class and mapping.enclosing_class_span
+                else None
+            )
+            _add_access(
+                binding=b,
+                access_kind="mapping_only",
+                operation=mapping.operation,
+                source_span=mapping.source_span,
+                extra_spans=mapping.extra_spans,
+                table_id=t_id,
+                table_key=t_key,
+                symbol_observation_id=sym_obs_id,
+                entity_name=mapping.entity_name,
+            )
+
+        # 4B. Schema generation initialization settings (`drop-and-create`, `ddl-generation`).
+        for b in comp_bindings:
+            for sg_span in b.schema_gen_spans:
+                mapped_for_binding = [
+                    (tid, tkey, cname, espan)
+                    for cname in sorted(primary_entity_names)
+                    for tid, tkey, eb, espan in [entity_tables[cname]]
+                    if eb.datastore_key == b.datastore_key
+                ]
+                if mapped_for_binding:
+                    for tid, tkey, cname, espan in mapped_for_binding:
                         _add_access(
-                            repo_id=repo_id,
                             binding=b,
                             access_kind="init",
                             operation="schema_generation",
                             source_span=sg_span,
+                            extra_spans=[espan],
+                            table_id=tid,
+                            table_key=tkey,
+                            entity_name=cname,
                         )
-
-            # 4C. Resolve classified database operations from all registered access adapters.
-            for op in comp_access.operations:
-                sym_obs_id = symbol_matcher.match_callable(
-                    op.source_span.repo_id,
-                    op.source_span.path,
-                    op.enclosing_class,
-                    op.enclosing_class_span,
-                    op.enclosing_method,
-                    op.enclosing_method_span,
-                )
-
-                seed_extra_spans: list[SourceSpan] = []
-                b: CandidateDatastoreBinding | None = None
-                if op.seed_script_path:
-                    s_name = PurePosixPath(op.seed_script_path).name
-                    for cand_b in comp_bindings:
-                        for script_ref, prop_span in cand_b.seed_script_names.items():
-                            if (
-                                op.seed_script_path.endswith(normalize_path(script_ref))
-                                or s_name == PurePosixPath(script_ref).name
-                            ):
-                                b = cand_b
-                                seed_extra_spans.append(prop_span)
-                if b is None:
-                    b = _select_binding(
-                        repo_id,
-                        comp_bindings,
-                        pu_hint=op.persistence_unit_hint,
-                        entity_class=op.target_entity,
-                        fallback_span=op.source_span,
-                    )
-
-                if op.table_name is not None:
-                    matched_ent = op.target_entity
-                    extra_spans = [*op.extra_spans, *seed_extra_spans]
-                    if matched_ent is None and op.seed_script_path is None:
-                        for ename, (_etid, etkey, eb, espan) in entity_tables.items():
-                            if (
-                                eb.datastore_key == b.datastore_key
-                                and etkey.rsplit(":", 1)[-1] == op.table_name.lower()
-                            ):
-                                matched_ent = ename
-                                extra_spans.append(espan)
-                                break
-                    reg_spans = (
-                        [op.source_span]
-                        if op.seed_script_path is not None
-                        else [op.source_span, *op.extra_spans]
-                    )
-                    tid, tkey = _register_table(
-                        b,
-                        table_name=op.table_name,
-                        schema_name=op.schema_name,
-                        naming_source=op.naming_source,
-                        entity_name=matched_ent,
-                        spans=reg_spans,
-                    )
-                    _add_access(
-                        repo_id=repo_id,
-                        binding=b,
-                        access_kind=op.access_kind,
-                        operation=op.operation,
-                        source_span=op.source_span,
-                        extra_spans=extra_spans,
-                        table_id=tid,
-                        table_key=tkey,
-                        symbol_observation_id=sym_obs_id,
-                        file_id=op.file_id,
-                        query_name=op.query_name,
-                        entity_name=matched_ent,
-                    )
-                elif op.target_entity and op.target_entity in entity_tables:
-                    tid, tkey, eb, espan = entity_tables[op.target_entity]
-                    eff_b = eb if op.persistence_unit_hint is None else b
-                    _add_access(
-                        repo_id=repo_id,
-                        binding=eff_b,
-                        access_kind=op.access_kind,
-                        operation=op.operation,
-                        source_span=op.source_span,
-                        extra_spans=[*op.extra_spans, espan, *seed_extra_spans],
-                        table_id=tid,
-                        table_key=tkey,
-                        symbol_observation_id=sym_obs_id,
-                        file_id=op.file_id,
-                        query_name=op.query_name,
-                        entity_name=op.target_entity,
-                    )
-                elif op.access_kind in ("init", "unknown"):
-                    _add_access(
-                        repo_id=repo_id,
-                        binding=b,
-                        access_kind=op.access_kind,
-                        operation=op.operation,
-                        source_span=op.source_span,
-                        extra_spans=[*op.extra_spans, *seed_extra_spans],
-                        symbol_observation_id=sym_obs_id,
-                        file_id=op.file_id,
-                        query_name=op.query_name,
-                    )
                 else:
                     _add_access(
-                        repo_id=repo_id,
                         binding=b,
-                        access_kind="unknown",
-                        operation=f"unresolved_{op.operation}",
-                        source_span=op.source_span,
-                        extra_spans=[*op.extra_spans, *seed_extra_spans],
-                        symbol_observation_id=sym_obs_id,
-                        file_id=op.file_id,
-                        query_name=op.query_name,
+                        access_kind="init",
+                        operation="schema_generation",
+                        source_span=sg_span,
                     )
 
-        # 5. Finalize DatastoreContext, TableContext, and deduplicated DatabaseAccessFact lists.
+        # 4C. Resolve classified database operations from all registered access adapters.
+        for op in comp_access.operations:
+            sym_obs_id = symbol_matcher.match_callable(
+                op.source_span.repo_id,
+                op.source_span.path,
+                op.enclosing_class,
+                op.enclosing_class_span,
+                op.enclosing_method,
+                op.enclosing_method_span,
+            )
+
+            seed_extra_spans: list[SourceSpan] = []
+            b: CandidateDatastoreBinding | None = None
+            if op.seed_script_path:
+                s_name = PurePosixPath(op.seed_script_path).name
+                for cand_b in comp_bindings:
+                    for script_ref, prop_span in cand_b.seed_script_names.items():
+                        if (
+                            op.seed_script_path.endswith(normalize_path(script_ref))
+                            or s_name == PurePosixPath(script_ref).name
+                        ):
+                            b = cand_b
+                            seed_extra_spans.append(prop_span)
+            if b is None:
+                b = self._select_binding(
+                    snapshot_id,
+                    repo_id,
+                    comp_bindings,
+                    datastore_accum,
+                    pu_hint=op.persistence_unit_hint,
+                    entity_class=op.target_entity,
+                    fallback_span=op.source_span,
+                )
+
+            if op.table_name is not None:
+                matched_ent = op.target_entity
+                extra_spans = [*op.extra_spans, *seed_extra_spans]
+                if matched_ent is None and op.seed_script_path is None:
+                    for ename, (_etid, etkey, eb, espan) in entity_tables.items():
+                        if (
+                            eb.datastore_key == b.datastore_key
+                            and etkey.rsplit(":", 1)[-1] == op.table_name.lower()
+                        ):
+                            matched_ent = ename
+                            extra_spans.append(espan)
+                            break
+                reg_spans = (
+                    [op.source_span]
+                    if op.seed_script_path is not None
+                    else [op.source_span, *op.extra_spans]
+                )
+                tid, tkey = _register_table(
+                    b,
+                    table_name=op.table_name,
+                    schema_name=op.schema_name,
+                    naming_source=op.naming_source,
+                    entity_name=matched_ent,
+                    spans=reg_spans,
+                    resource_kind=getattr(op, "resource_kind", "table"),
+                )
+                _add_access(
+                    binding=b,
+                    access_kind=op.access_kind,
+                    operation=op.operation,
+                    source_span=op.source_span,
+                    extra_spans=extra_spans,
+                    table_id=tid,
+                    table_key=tkey,
+                    symbol_observation_id=sym_obs_id,
+                    file_id=op.file_id,
+                    query_name=op.query_name,
+                    entity_name=matched_ent,
+                )
+            elif op.target_entity and op.target_entity in entity_tables:
+                tid, tkey, eb, espan = entity_tables[op.target_entity]
+                eff_b = eb if op.persistence_unit_hint is None else b
+                _add_access(
+                    binding=eff_b,
+                    access_kind=op.access_kind,
+                    operation=op.operation,
+                    source_span=op.source_span,
+                    extra_spans=[*op.extra_spans, espan, *seed_extra_spans],
+                    table_id=tid,
+                    table_key=tkey,
+                    symbol_observation_id=sym_obs_id,
+                    file_id=op.file_id,
+                    query_name=op.query_name,
+                    entity_name=op.target_entity,
+                )
+            elif op.access_kind in ("init", "unknown"):
+                _add_access(
+                    binding=b,
+                    access_kind=op.access_kind,
+                    operation=op.operation,
+                    source_span=op.source_span,
+                    extra_spans=[*op.extra_spans, *seed_extra_spans],
+                    symbol_observation_id=sym_obs_id,
+                    file_id=op.file_id,
+                    query_name=op.query_name,
+                )
+            else:
+                logger.warning(
+                    "Falling back to unresolved_%s for %s access without table or mapped entity "
+                    "in repo=%s path=%s:%d",
+                    op.operation,
+                    op.access_kind,
+                    repo_id,
+                    op.source_span.path,
+                    op.source_span.start_line,
+                )
+                _add_access(
+                    binding=b,
+                    access_kind="unknown",
+                    operation=f"unresolved_{op.operation}",
+                    source_span=op.source_span,
+                    extra_spans=[*op.extra_spans, *seed_extra_spans],
+                    symbol_observation_id=sym_obs_id,
+                    file_id=op.file_id,
+                    query_name=op.query_name,
+                )
+
+    @staticmethod
+    def _finalize_graph(
+        *,
+        snapshot_id: str,
+        datastore_accum: Mapping[str, Mapping[str, Any]],
+        table_accum: Mapping[tuple[str, str], _TableAccumulator],
+        binding_records: list[DatastoreBindingContext],
+        raw_accesses: Sequence[Mapping[str, Any]],
+    ) -> DatabaseAccessGraph:
         datastores = [
             DatastoreContext(
                 datastore_id=acc["datastore_id"],
@@ -872,7 +1031,7 @@ class DatabaseAccessExtractor:
 
         tables = [
             TableContext(
-                table_id=_sha256_json([clean_snapshot_id, "Table", ds_key, canon_name]),
+                table_id=_sha256_json([snapshot_id, "Table", ds_key, canon_name]),
                 table_key=f"{ds_key}:{canon_name}",
                 datastore_id=datastore_accum[ds_key]["datastore_id"],
                 datastore_key=ds_key,
@@ -880,6 +1039,7 @@ class DatabaseAccessExtractor:
                 canonical_name=canon_name,
                 schema_name=t_acc.schema_name,
                 naming_source=t_acc.naming_source,
+                resource_kind=t_acc.resource_kind,
                 resolution_status=t_acc.resolution_status,
                 entity_names=sorted(t_acc.entity_names),
                 evidence_spans=ev_spans,
@@ -947,7 +1107,7 @@ class DatabaseAccessExtractor:
             ops_sorted = sorted(entry["operations"])
             rec_id = _sha256_json(
                 [
-                    clean_snapshot_id,
+                    snapshot_id,
                     "DatabaseAccess",
                     entry["repo_id"],
                     entry["access_kind"],
@@ -985,7 +1145,7 @@ class DatabaseAccessExtractor:
         access_facts.sort(key=lambda a: a.record_id)
 
         return DatabaseAccessGraph(
-            snapshot_id=clean_snapshot_id,
+            snapshot_id=snapshot_id,
             extractor=DATABASE_EXTRACTOR,
             datastores=datastores,
             bindings=binding_records,
@@ -995,11 +1155,11 @@ class DatabaseAccessExtractor:
 
     @staticmethod
     def _reconcile_compose_and_hostless_bindings(
-        repo_bindings: Mapping[str, list[CandidateDatastoreBinding]],
+        module_bindings: Mapping[ModuleKey, list[CandidateDatastoreBinding]],
         compose_services: Sequence[ComposeDatastoreService],
         compose_by_host: Mapping[str, list[ComposeDatastoreService]],
     ) -> None:
-        for bindings in repo_bindings.values():
+        for bindings in module_bindings.values():
             for b in bindings:
                 if b.resolution_status == "resolved" and b.host:
                     matched_svcs = compose_by_host.get(b.host, [])
@@ -1015,7 +1175,14 @@ class DatabaseAccessExtractor:
                         if len(distinct_containers) > 1:
                             b.resolution_status = "ambiguous"
                             b.resolution_reason = "ambiguous_compose_container"
-                            b.datastore_key = f"ambiguous:{b.repo_id}:{b.binding_name}"
+                            b.datastore_key = make_datastore_key(
+                                status="ambiguous",
+                                kind=b.kind,
+                                host=None,
+                                canonical_database_name=b.canonical_database_name,
+                                repo_id=b.repo_id,
+                                binding_name=b.binding_name,
+                            )
                             b.spans.extend(s.span for s in matched_svcs)
                         else:
                             svc = matched_svcs[0]
@@ -1025,7 +1192,7 @@ class DatabaseAccessExtractor:
         known_host_datastores: dict[
             tuple[str, str], set[tuple[str, int | None, str | None, SourceSpan | None]]
         ] = defaultdict(set)
-        for bindings in repo_bindings.values():
+        for bindings in module_bindings.values():
             for b in bindings:
                 if b.resolution_status == "resolved" and b.host and b.canonical_database_name:
                     known_host_datastores[(b.kind, b.canonical_database_name)].add(
@@ -1042,7 +1209,7 @@ class DatabaseAccessExtractor:
                     )
                 )
 
-        for bindings in repo_bindings.values():
+        for bindings in module_bindings.values():
             for b in bindings:
                 if (
                     b.resolution_status == "resolved"
@@ -1060,10 +1227,24 @@ class DatabaseAccessExtractor:
                         b.host = host
                         b.port = b.port or port
                         b.container_name = b.container_name or cname
-                        b.datastore_key = f"{b.kind}:{host}:{b.canonical_database_name}"
+                        b.datastore_key = make_datastore_key(
+                            status="resolved",
+                            kind=b.kind,
+                            host=host,
+                            canonical_database_name=b.canonical_database_name,
+                            repo_id=b.repo_id,
+                            binding_name=b.binding_name,
+                        )
                         if c_span is not None:
                             b.spans.append(c_span)
                     elif len(distinct_hosts) > 1:
                         b.resolution_status = "ambiguous"
                         b.resolution_reason = "ambiguous_datastore_host"
-                        b.datastore_key = f"ambiguous:{b.repo_id}:{b.binding_name}"
+                        b.datastore_key = make_datastore_key(
+                            status="ambiguous",
+                            kind=b.kind,
+                            host=None,
+                            canonical_database_name=b.canonical_database_name,
+                            repo_id=b.repo_id,
+                            binding_name=b.binding_name,
+                        )

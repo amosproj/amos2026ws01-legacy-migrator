@@ -3158,9 +3158,25 @@
           "enum": [
             "explicit",
             "jpa_default",
-            "sql"
+            "sql",
+            "nosql_default",
+            "annotation",
+            "config"
           ],
           "title": "Namingsource",
+          "type": "string"
+        },
+        "resourceKind": {
+          "default": "table",
+          "enum": [
+            "table",
+            "collection",
+            "keyspace",
+            "bucket",
+            "prefix",
+            "unknown"
+          ],
+          "title": "Resourcekind",
           "type": "string"
         },
         "resolutionStatus": {

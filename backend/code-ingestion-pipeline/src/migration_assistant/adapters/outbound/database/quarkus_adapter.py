@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 from migration_assistant.adapters.outbound.database.java_ast import get_or_parse_component_java
-from migration_assistant.adapters.outbound.database.syntax_parsers import (
-    ExpatXmlConfigParser,
-    JavaPropertiesConfigParser,
-)
 from migration_assistant.application.ports.database_extraction import (
     DatabaseAccessAdapter,
     DatabaseBindingAdapter,
@@ -19,9 +15,10 @@ from migration_assistant.domain.database import (
     ComponentAccessOutput,
     ComponentBindingInput,
     EnvValue,
-    ExtractedAccessOperation,
     KeyValueEntry,
     active_properties_map,
+    build_access_operation,
+    make_candidate_binding,
     make_span,
     parse_jdbc_url,
     resolve_placeholders,
@@ -34,8 +31,8 @@ class QuarkusDatasourceBindingAdapter(DatabaseBindingAdapter):
 
     adapter_name = "quarkus-datasource"
 
-    def __init__(self, properties_parser: KeyValueConfigParser | None = None) -> None:
-        self._properties = properties_parser or JavaPropertiesConfigParser()
+    def __init__(self, properties_parser: KeyValueConfigParser) -> None:
+        self._properties = properties_parser
 
     def extract_bindings(self, ctx: ComponentBindingInput) -> list[CandidateDatastoreBinding]:
         q_rules = ctx.rules.quarkus
@@ -152,19 +149,12 @@ class QuarkusDatasourceBindingAdapter(DatabaseBindingAdapter):
                 spans.extend(res_url.used_spans)
                 if res_url.unresolved_placeholders:
                     bindings.append(
-                        CandidateDatastoreBinding(
+                        make_candidate_binding(
                             repo_id=ctx.repo_id,
                             binding_name=ds_name,
-                            datastore_key=f"unresolved:{ctx.repo_id}:{ds_name}",
                             kind="unknown",
-                            host=None,
-                            port=None,
-                            database_name=None,
-                            canonical_database_name=None,
-                            container_name=None,
                             resolution_status="unresolved",
                             resolution_reason="unresolved_placeholder",
-                            jndi_name=None,
                             persistence_unit=ds_name,
                             raw_locator=url_entry.value,
                             unresolved_placeholders=list(res_url.unresolved_placeholders),
@@ -183,26 +173,17 @@ class QuarkusDatasourceBindingAdapter(DatabaseBindingAdapter):
                     or not parsed_url.database_name
                 ):
                     bindings.append(
-                        CandidateDatastoreBinding(
+                        make_candidate_binding(
                             repo_id=ctx.repo_id,
                             binding_name=ds_name,
-                            datastore_key=f"unsupported:{ctx.repo_id}:{ds_name}",
                             kind=parsed_url.kind,
                             host=parsed_url.host,
                             port=parsed_url.port,
                             database_name=parsed_url.database_name,
-                            canonical_database_name=(
-                                parsed_url.database_name.lower()
-                                if parsed_url.database_name
-                                else None
-                            ),
-                            container_name=None,
                             resolution_status="unsupported",
                             resolution_reason=parsed_url.reason or "unsupported_datasource_url",
-                            jndi_name=None,
                             persistence_unit=ds_name,
                             raw_locator=res_url.text,
-                            unresolved_placeholders=[],
                             file_ids={src.file_id},
                             spans=spans,
                             schema_gen_spans=schema_gen_spans if ds_name == "default" else [],
@@ -211,24 +192,17 @@ class QuarkusDatasourceBindingAdapter(DatabaseBindingAdapter):
                     )
                     continue
 
-                canon_db = parsed_url.database_name.lower()
                 bindings.append(
-                    CandidateDatastoreBinding(
+                    make_candidate_binding(
                         repo_id=ctx.repo_id,
                         binding_name=ds_name,
-                        datastore_key=f"{parsed_url.kind}:{parsed_url.host}:{canon_db}",
                         kind=parsed_url.kind,
                         host=parsed_url.host,
                         port=parsed_url.port,
                         database_name=parsed_url.database_name,
-                        canonical_database_name=canon_db,
-                        container_name=None,
                         resolution_status="resolved",
-                        resolution_reason=None,
-                        jndi_name=None,
                         persistence_unit=ds_name,
                         raw_locator=res_url.text,
-                        unresolved_placeholders=[],
                         file_ids={src.file_id},
                         spans=spans,
                         schema_gen_spans=schema_gen_spans if ds_name == "default" else [],
@@ -243,13 +217,13 @@ class QuarkusPanacheAccessAdapter(DatabaseAccessAdapter):
 
     adapter_name = "quarkus-panache"
 
-    def __init__(self, xml_parser: XmlConfigParser | None = None) -> None:
-        self._xml_parser = xml_parser or ExpatXmlConfigParser()
+    def __init__(self, xml_parser: XmlConfigParser) -> None:
+        self._xml_parser = xml_parser
 
     def extract_access(self, ctx: ComponentAccessInput) -> ComponentAccessOutput:
         parsed_java = get_or_parse_component_java(
             ctx.files,
-            ctx.shared_cache,
+            ctx.cache,
             rules=ctx.rules,
             xml_parser=self._xml_parser,
         )
@@ -257,32 +231,31 @@ class QuarkusPanacheAccessAdapter(DatabaseAccessAdapter):
         for op in parsed_java.operations:
             if op.kind not in ("panache_read", "panache_write"):
                 continue
+            op_ctx = {
+                "persistence_unit_hint": op.persistence_unit_hint,
+                "enclosing_class": op.enclosing_class,
+                "enclosing_class_span": op.enclosing_class_span,
+                "enclosing_method": op.enclosing_method,
+                "enclosing_method_span": op.enclosing_method_span,
+            }
             akind = "read" if op.kind == "panache_read" else "write"
             if op.target_entity and op.target_entity in parsed_java.entities:
                 output.operations.append(
-                    ExtractedAccessOperation(
+                    build_access_operation(
                         access_kind=akind,
                         operation=op.kind,
                         source_span=op.span,
                         target_entity=op.target_entity,
-                        persistence_unit_hint=op.persistence_unit_hint,
-                        enclosing_class=op.enclosing_class,
-                        enclosing_class_span=op.enclosing_class_span,
-                        enclosing_method=op.enclosing_method,
-                        enclosing_method_span=op.enclosing_method_span,
+                        enclosing_context=op_ctx,
                     )
                 )
             else:
                 output.operations.append(
-                    ExtractedAccessOperation(
+                    build_access_operation(
                         access_kind="unknown",
                         operation="unresolved_entity_operation",
                         source_span=op.span,
-                        persistence_unit_hint=op.persistence_unit_hint,
-                        enclosing_class=op.enclosing_class,
-                        enclosing_class_span=op.enclosing_class_span,
-                        enclosing_method=op.enclosing_method,
-                        enclosing_method_span=op.enclosing_method_span,
+                        enclosing_context=op_ctx,
                     )
                 )
         return output

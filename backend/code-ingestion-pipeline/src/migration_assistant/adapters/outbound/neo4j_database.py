@@ -148,15 +148,7 @@ class Neo4jDatabaseWriter:
         res_k = GraphKey.RESOLUTION_STATUS
         canon_k = GraphKey.CANONICAL_NAME
 
-        rel_union = "|".join(
-            [
-                RelationshipType.READS_TABLE.value,
-                RelationshipType.WRITES_TABLE.value,
-                RelationshipType.MAPS_TABLE.value,
-                RelationshipType.INITIALIZES_TABLE.value,
-                RelationshipType.UNKNOWN_DATABASE_ACCESS.value,
-            ]
-        )
+        rel_union = "|".join(rel.value for rel in _TABLE_REL_BY_ACCESS_KIND.values())
         query = cast(
             LiteralString,
             f"MATCH (s:{SNAPSHOT.label} {{{snap_k}: $snapshot_id}})"
@@ -332,6 +324,7 @@ def _prepare_database_payload(graph: DatabaseAccessGraph) -> dict[str, Any]:
                         GraphKey.CANONICAL_NAME: tbl.canonical_name,
                         GraphKey.SCHEMA_NAME: tbl.schema_name,
                         GraphKey.NAMING_SOURCE: tbl.naming_source,
+                        GraphKey.RESOURCE_KIND: tbl.resource_kind,
                         GraphKey.RESOLUTION_STATUS: tbl.resolution_status,
                         GraphKey.ENTITY_NAMES: list(tbl.entity_names),
                         GraphKey.EVIDENCE_IDS: list(tbl.evidence_ids),
@@ -990,6 +983,7 @@ def _read_database_access(store: Neo4jGraphStore, snapshot_id: str) -> DatabaseA
             canonical_name=row[GraphKey.CANONICAL_NAME],
             schema_name=row.get(GraphKey.SCHEMA_NAME),
             naming_source=row[GraphKey.NAMING_SOURCE],
+            resource_kind=row.get(GraphKey.RESOURCE_KIND) or "table",
             resolution_status=row[GraphKey.RESOLUTION_STATUS],
             entity_names=list(row.get(GraphKey.ENTITY_NAMES) or ()),
             evidence_spans=_spans_from_evidence_map(row.get(GraphKey.EVIDENCE_IDS) or (), ev_by_id),

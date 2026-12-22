@@ -13,16 +13,18 @@ from migration_assistant.adapters.outbound.database.quarkus_adapter import (
     QuarkusDatasourceBindingAdapter,
     QuarkusPanacheAccessAdapter,
 )
+from migration_assistant.adapters.outbound.database.rules_loader import load_database_rules
 from migration_assistant.adapters.outbound.database.sql_script_adapter import SqlScriptAdapter
 from migration_assistant.adapters.outbound.database.syntax_parsers import (
     DotenvConfigParser,
     ExpatXmlConfigParser,
     JavaPropertiesConfigParser,
     PyYamlComposeParser,
-    SqlglotQueryParser,
+    SqlglotJpqlQueryParser,
+    SqlglotSqlQueryParser,
 )
 from migration_assistant.application.database_extractor import DatabaseAccessExtractor
-from migration_assistant.domain.database import DatabaseRulesCatalog, load_database_rules
+from migration_assistant.domain.database import DatabaseRulesCatalog
 
 
 def create_default_database_extractor(
@@ -31,12 +33,13 @@ def create_default_database_extractor(
 ) -> DatabaseAccessExtractor:
     """Create the default MVP DatabaseAccessExtractor wired with library-backed adapters."""
     catalog = rules or load_database_rules()
-    query_parser = SqlglotQueryParser()
+    sql_parser = SqlglotSqlQueryParser()
+    jpql_parser = SqlglotJpqlQueryParser()
     properties_parser = JavaPropertiesConfigParser()
     env_parser = DotenvConfigParser()
     xml_parser = ExpatXmlConfigParser()
     compose_parser = PyYamlComposeParser()
-    sql_script_adapter = SqlScriptAdapter(query_parser=query_parser)
+    sql_script_adapter = SqlScriptAdapter(sql_parser=sql_parser)
 
     return DatabaseAccessExtractor(
         rules=catalog,
@@ -49,7 +52,11 @@ def create_default_database_extractor(
             sql_script_adapter,
         ),
         access_adapters=(
-            JpaAccessAdapter(query_parser=query_parser, xml_parser=xml_parser),
+            JpaAccessAdapter(
+                sql_parser=sql_parser,
+                jpql_parser=jpql_parser,
+                xml_parser=xml_parser,
+            ),
             QuarkusPanacheAccessAdapter(xml_parser=xml_parser),
             sql_script_adapter,
         ),
@@ -67,6 +74,7 @@ __all__ = [
     "QuarkusDatasourceBindingAdapter",
     "QuarkusPanacheAccessAdapter",
     "SqlScriptAdapter",
-    "SqlglotQueryParser",
+    "SqlglotJpqlQueryParser",
+    "SqlglotSqlQueryParser",
     "create_default_database_extractor",
 ]

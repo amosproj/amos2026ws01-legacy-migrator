@@ -5,12 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from functools import cache
-from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.graph_schema.models import normalize_path
@@ -23,7 +20,14 @@ from shared_contracts.source_span import SourceSpan
 
 PLACEHOLDER_RE = re.compile(r"\$\{([^}]+)\}")
 JDBC_PREFIX = "jdbc:"
-DEFAULT_RULES_PATH = Path(__file__).resolve().parents[3] / "config" / "database-rules.yaml"
+NON_JDBC_URI_DEFAULT_PORTS: dict[str, int | None] = {
+    "mongodb": 27017,
+    "mongodb+srv": None,
+    "redis": 6379,
+    "rediss": 6379,
+    "couchbase": 8091,
+    "cassandra": 9042,
+}
 
 
 def make_span(
@@ -79,7 +83,6 @@ class JpaAnnotationRules(_StrictRuleModel):
     embeddable: str = "Embeddable"
     table: str = "Table"
     secondary_table: str = "SecondaryTable"
-    secondary_tables: str = "SecondaryTables"
     join_table: str = "JoinTable"
     collection_table: str = "CollectionTable"
     inheritance: str = "Inheritance"
@@ -231,34 +234,6 @@ class DatabaseRulesCatalog(_StrictRuleModel):
     standalone_sql: StandaloneSqlRules = Field(default_factory=StandaloneSqlRules)
 
 
-@cache
-def _cached_rules(resolved_path: Path) -> DatabaseRulesCatalog:
-    raw = yaml.safe_load(resolved_path.read_text(encoding="utf-8")) or {}
-    return DatabaseRulesCatalog.model_validate(raw)
-
-
-def _resolve_default_rules_path() -> Path | None:
-    candidates = (
-        DEFAULT_RULES_PATH,
-        Path.cwd() / "code-ingestion-pipeline" / "config" / "database-rules.yaml",
-        Path.cwd() / "config" / "database-rules.yaml",
-    )
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate.resolve()
-    return None
-
-
-def load_database_rules(path: Path | None = None) -> DatabaseRulesCatalog:
-    """Load and validate the declarative database extraction rule catalog."""
-    if path is not None:
-        return _cached_rules(path.resolve())
-    resolved = _resolve_default_rules_path()
-    if resolved is not None:
-        return _cached_rules(resolved)
-    return DatabaseRulesCatalog()
-
-
 # ---------------------------------------------------------------------------
 # 2. Shared syntax & resolution domain value objects
 # ---------------------------------------------------------------------------
@@ -330,13 +305,16 @@ class ResolvedText:
 
 
 @dataclass(frozen=True)
-class ParsedJdbcUrl:
+class ParsedDatastoreUrl:
     status: Literal["resolved", "unsupported"]
     kind: str
     host: str | None = None
     port: int | None = None
     database_name: str | None = None
     reason: str | None = None
+
+
+ParsedJdbcUrl = ParsedDatastoreUrl
 
 
 @dataclass(frozen=True)
@@ -476,31 +454,84 @@ def resolve_placeholders(
     )
 
 
-def parse_jdbc_url(
-    url: str,
+def _parse_non_jdbc_url(
+    clean: str,
     *,
-    rules: DatabaseRulesCatalog | None = None,
-) -> ParsedJdbcUrl:
-    """Parse standard JDBC URLs against the declarative vendor catalog."""
-    catalog = rules or load_database_rules()
-    clean = url.strip()
-    if not clean.lower().startswith(JDBC_PREFIX):
-        return ParsedJdbcUrl(
+    allow_non_jdbc: bool,
+) -> ParsedDatastoreUrl:
+    if "://" not in clean:
+        return ParsedDatastoreUrl(
             status="unsupported",
             kind="unknown",
             reason="unsupported_datasource_url",
         )
+    scheme, _ = clean.split("://", 1)
+    scheme_lower = scheme.lower()
+    if scheme_lower not in NON_JDBC_URI_DEFAULT_PORTS:
+        return ParsedDatastoreUrl(
+            status="unsupported",
+            kind="unknown",
+            reason="unsupported_datasource_url",
+        )
+    if not allow_non_jdbc:
+        return ParsedDatastoreUrl(
+            status="unsupported",
+            kind=scheme_lower,
+            reason="unsupported_datastore_scheme",
+        )
+    # urlparse handles custom schemes with netloc cleanly when normalized with http://
+    parsed = urlparse(clean.replace(f"{scheme}://", "http://", 1))
+    host = parsed.hostname.lower() if parsed.hostname else None
+    try:
+        port = parsed.port or NON_JDBC_URI_DEFAULT_PORTS[scheme_lower]
+    except ValueError:
+        return ParsedDatastoreUrl(
+            status="unsupported",
+            kind=scheme_lower,
+            reason="invalid_datastore_port",
+        )
+    db_name = parsed.path.lstrip("/").split("/", 1)[0].strip() or None
+    if scheme_lower in {"redis", "rediss"} and db_name is None:
+        db_name = "0"
+    if not host:
+        return ParsedDatastoreUrl(
+            status="unsupported",
+            kind=scheme_lower,
+            host=host,
+            port=port,
+            database_name=db_name,
+            reason="incomplete_datastore_url",
+        )
+    return ParsedDatastoreUrl(
+        status="resolved",
+        kind=scheme_lower,
+        host=host,
+        port=port,
+        database_name=db_name,
+    )
+
+
+def parse_datastore_url(
+    url: str,
+    *,
+    rules: DatabaseRulesCatalog,
+    allow_non_jdbc: bool = False,
+) -> ParsedDatastoreUrl:
+    """Parse JDBC URLs and optional NoSQL/DB URIs against the declarative vendor catalog."""
+    clean = url.strip()
+    if not clean.lower().startswith(JDBC_PREFIX):
+        return _parse_non_jdbc_url(clean, allow_non_jdbc=allow_non_jdbc)
     rest = clean[len(JDBC_PREFIX) :]
     if ":" not in rest:
-        return ParsedJdbcUrl(
+        return ParsedDatastoreUrl(
             status="unsupported",
             kind="unknown",
             reason="unsupported_datasource_url",
         )
     raw_vendor, sub = rest.split(":", 1)
-    vendor_rule = catalog.jdbc_vendors.get(raw_vendor.lower())
+    vendor_rule = rules.jdbc_vendors.get(raw_vendor.lower())
     if vendor_rule is None:
-        return ParsedJdbcUrl(
+        return ParsedDatastoreUrl(
             status="unsupported",
             kind=raw_vendor.lower() or "unknown",
             reason="unsupported_jdbc_vendor",
@@ -513,7 +544,7 @@ def parse_jdbc_url(
         try:
             port = parsed.port or vendor_rule.default_port
         except ValueError:
-            return ParsedJdbcUrl(
+            return ParsedDatastoreUrl(
                 status="unsupported",
                 kind=vendor,
                 reason="invalid_jdbc_port",
@@ -525,7 +556,7 @@ def parse_jdbc_url(
             db_segment = db_segment.split(";", 1)[0]
         db_name = db_segment.strip() or None
         if not host or not db_name:
-            return ParsedJdbcUrl(
+            return ParsedDatastoreUrl(
                 status="unsupported",
                 kind=vendor,
                 host=host,
@@ -533,7 +564,7 @@ def parse_jdbc_url(
                 database_name=db_name,
                 reason="incomplete_jdbc_url",
             )
-        return ParsedJdbcUrl(
+        return ParsedDatastoreUrl(
             status="resolved",
             kind=vendor,
             host=host,
@@ -545,7 +576,7 @@ def parse_jdbc_url(
         sub_clean = sub.split(";", 1)[0].split("?", 1)[0]
         db_name = sub_clean.rsplit(":", 1)[-1].strip("/") or sub_clean
         if db_name:
-            return ParsedJdbcUrl(
+            return ParsedDatastoreUrl(
                 status="resolved",
                 kind=vendor,
                 host="embedded",
@@ -554,18 +585,27 @@ def parse_jdbc_url(
             )
     short_db = sub.split(";", 1)[0].split("?", 1)[0].split(":", 1)[0].strip("/")
     if short_db and not short_db.startswith("@"):
-        return ParsedJdbcUrl(
+        return ParsedDatastoreUrl(
             status="resolved",
             kind=vendor,
             host="localhost",
             port=vendor_rule.default_port,
             database_name=short_db,
         )
-    return ParsedJdbcUrl(
+    return ParsedDatastoreUrl(
         status="unsupported",
         kind=vendor,
         reason="unsupported_jdbc_url_format",
     )
+
+
+def parse_jdbc_url(
+    url: str,
+    *,
+    rules: DatabaseRulesCatalog,
+) -> ParsedDatastoreUrl:
+    """Backward-compatible wrapper around :func:`parse_datastore_url` for JDBC-only callers."""
+    return parse_datastore_url(url, rules=rules, allow_non_jdbc=False)
 
 
 # ---------------------------------------------------------------------------
@@ -649,6 +689,154 @@ class ComponentAccessOutput:
     operations: list[ExtractedAccessOperation] = field(default_factory=list)
 
 
+def make_datastore_key(
+    *,
+    status: DatastoreResolutionStatus,
+    kind: str,
+    host: str | None,
+    canonical_database_name: str | None,
+    repo_id: str,
+    binding_name: str,
+) -> str:
+    """Build the canonical datastore key for resolved or non-resolved bindings."""
+    if status == "resolved":
+        resolved_host = (host or "unspecified").strip().lower()
+        resolved_db = (canonical_database_name or "").strip().lower()
+        return f"{kind}:{resolved_host}:{resolved_db}"
+    return f"{status}:{repo_id}:{binding_name}"
+
+
+def make_candidate_binding(
+    *,
+    repo_id: str,
+    binding_name: str,
+    kind: str,
+    resolution_status: DatastoreResolutionStatus,
+    host: str | None = None,
+    port: int | None = None,
+    database_name: str | None = None,
+    canonical_database_name: str | None = None,
+    container_name: str | None = None,
+    resolution_reason: str | None = None,
+    jndi_name: str | None = None,
+    persistence_unit: str | None = None,
+    raw_locator: str | None = None,
+    unresolved_placeholders: list[str] | None = None,
+    file_ids: set[str] | None = None,
+    spans: list[SourceSpan] | None = None,
+    listed_classes: set[str] | None = None,
+    exclude_unlisted_classes: bool = False,
+    schema_gen_spans: list[SourceSpan] | None = None,
+    seed_script_names: dict[str, SourceSpan] | None = None,
+    standalone_fallback: bool = False,
+    datastore_key: str | None = None,
+) -> CandidateDatastoreBinding:
+    """Construct a CandidateDatastoreBinding with consistent canonical DB name and key."""
+    canon_db = (
+        canonical_database_name
+        if canonical_database_name is not None
+        else (database_name.strip().lower() if database_name else None)
+    )
+    ds_key = (
+        datastore_key
+        if datastore_key is not None
+        else make_datastore_key(
+            status=resolution_status,
+            kind=kind,
+            host=host,
+            canonical_database_name=canon_db,
+            repo_id=repo_id,
+            binding_name=binding_name,
+        )
+    )
+    return CandidateDatastoreBinding(
+        repo_id=repo_id,
+        binding_name=binding_name,
+        datastore_key=ds_key,
+        kind=kind,
+        host=host,
+        port=port,
+        database_name=database_name,
+        canonical_database_name=canon_db,
+        container_name=container_name,
+        resolution_status=resolution_status,
+        resolution_reason=resolution_reason,
+        jndi_name=jndi_name,
+        persistence_unit=persistence_unit,
+        raw_locator=raw_locator,
+        unresolved_placeholders=list(unresolved_placeholders or ()),
+        file_ids=set(file_ids or ()),
+        spans=list(spans or ()),
+        listed_classes=set(listed_classes or ()),
+        exclude_unlisted_classes=exclude_unlisted_classes,
+        schema_gen_spans=list(schema_gen_spans or ()),
+        seed_script_names=dict(seed_script_names or {}),
+        standalone_fallback=standalone_fallback,
+    )
+
+
+def build_access_operation(
+    *,
+    access_kind: DatabaseAccessKind,
+    operation: str,
+    source_span: SourceSpan,
+    extra_spans: tuple[SourceSpan, ...] = (),
+    table_name: str | None = None,
+    schema_name: str | None = None,
+    naming_source: TableNamingSource = "sql",
+    target_entity: str | None = None,
+    query_name: str | None = None,
+    persistence_unit_hint: str | None = None,
+    file_id: str | None = None,
+    seed_script_path: str | None = None,
+    enclosing_class: str | None = None,
+    enclosing_class_span: SourceSpan | None = None,
+    enclosing_method: str | None = None,
+    enclosing_method_span: SourceSpan | None = None,
+    enclosing_context: Mapping[str, Any] | None = None,
+) -> ExtractedAccessOperation:
+    """Construct an ExtractedAccessOperation, optionally applying shared enclosing/PU context."""
+    if enclosing_context:
+        if persistence_unit_hint is None:
+            persistence_unit_hint = enclosing_context.get("persistence_unit_hint")
+        if enclosing_class is None:
+            enclosing_class = enclosing_context.get("enclosing_class")
+        if enclosing_class_span is None:
+            enclosing_class_span = enclosing_context.get("enclosing_class_span")
+        if enclosing_method is None:
+            enclosing_method = enclosing_context.get("enclosing_method")
+        if enclosing_method_span is None:
+            enclosing_method_span = enclosing_context.get("enclosing_method_span")
+    return ExtractedAccessOperation(
+        access_kind=access_kind,
+        operation=operation,
+        source_span=source_span,
+        extra_spans=extra_spans,
+        table_name=table_name,
+        schema_name=schema_name,
+        naming_source=naming_source,
+        target_entity=target_entity,
+        query_name=query_name,
+        persistence_unit_hint=persistence_unit_hint,
+        file_id=file_id,
+        seed_script_path=seed_script_path,
+        enclosing_class=enclosing_class,
+        enclosing_class_span=enclosing_class_span,
+        enclosing_method=enclosing_method,
+        enclosing_method_span=enclosing_method_span,
+    )
+
+
+@dataclass
+class ComponentExtractionCache:
+    """Typed per-component extraction cache shared across database adapters."""
+
+    parsed_sql_by_path: dict[str, list[tuple[AnalyzedQuery, SourceSpan]]] | None = None
+    jpa_persistence_units: list[Any] | None = None
+    jpa_mapping_files: list[str] = field(default_factory=list)
+    java_component_index: Any = None
+
+
 @dataclass
 class ComponentBindingInput:
     """Inputs supplied to each DatabaseBindingAdapter for a single component repository."""
@@ -659,7 +847,8 @@ class ComponentBindingInput:
     env_map: dict[str, EnvValue]
     bootstrap_vars: dict[str, EnvValue]
     rules: DatabaseRulesCatalog
-    shared_cache: dict[str, Any] = field(default_factory=dict)
+    cache: ComponentExtractionCache = field(default_factory=ComponentExtractionCache)
+    module_root: str = ""
 
 
 @dataclass
@@ -671,4 +860,5 @@ class ComponentAccessInput:
     files: list[NormalizedSourceFile]
     bindings: list[CandidateDatastoreBinding]
     rules: DatabaseRulesCatalog
-    shared_cache: dict[str, Any] = field(default_factory=dict)
+    cache: ComponentExtractionCache = field(default_factory=ComponentExtractionCache)
+    module_root: str = ""

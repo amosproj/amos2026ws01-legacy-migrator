@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from migration_assistant.adapters.outbound.database.syntax_parsers import PyYamlComposeParser
 from migration_assistant.application.ports.database_extraction import (
     ComposeConfigParser,
     ComposeDatastoreAdapter,
@@ -21,8 +20,8 @@ class DockerComposeDatastoreAdapter(ComposeDatastoreAdapter):
 
     adapter_name = "docker-compose"
 
-    def __init__(self, compose_parser: ComposeConfigParser | None = None) -> None:
-        self._parser = compose_parser or PyYamlComposeParser()
+    def __init__(self, compose_parser: ComposeConfigParser) -> None:
+        self._parser = compose_parser
 
     def extract_compose_datastores(
         self,
@@ -34,9 +33,9 @@ class DockerComposeDatastoreAdapter(ComposeDatastoreAdapter):
         prefixes = rules.docker_compose.file_prefixes
         services: list[ComposeDatastoreService] = []
         for src in sources:
-            is_compose_name = any(pref in src.name for pref in prefixes) and src.name.endswith(
-                (".yml", ".yaml")
-            )
+            is_compose_name = any(
+                src.name.startswith(pref) for pref in prefixes
+            ) and src.name.endswith((".yml", ".yaml"))
             if not is_compose_name:
                 continue
             if allowed_compose_paths is not None and src.path not in allowed_compose_paths:

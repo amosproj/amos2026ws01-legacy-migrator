@@ -1,7 +1,8 @@
 # Declarative framework and datastore rules for database access extraction (#183).
-# Adding a new relational vendor, config key, or compose service hint requires
-# editing only this catalog; adding a new persistence paradigm plugs a new
-# DatabaseBindingAdapter / DatabaseAccessAdapter into DatabaseAccessExtractor.
+# Most relational vendors, config keys, and compose service hints live in this
+# catalog; some Java AST/SQL exceptions remain in code (e.g. PanacheRepository,
+# Criteria* APIs, and the db2 JDBC default). Adding a new persistence paradigm
+# plugs a new DatabaseBindingAdapter / DatabaseAccessAdapter into DatabaseAccessExtractor.
 
 jdbc_vendors:
   postgresql:
@@ -93,7 +94,6 @@ jpa:
     embeddable: Embeddable
     table: Table
     secondary_table: SecondaryTable
-    secondary_tables: SecondaryTables
     join_table: JoinTable
     collection_table: CollectionTable
     inheritance: Inheritance

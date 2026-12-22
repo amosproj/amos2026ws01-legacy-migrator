@@ -8,6 +8,8 @@ Database extraction follows `migration_assistant`'s Hexagonal layout so syntax l
 
 - **Declarative rule catalog ([`config/database-rules.yaml`](../../backend/code-ingestion-pipeline/config/database-rules.yaml) & [`domain/database.py`](../../backend/code-ingestion-pipeline/src/migration_assistant/domain/database.py)):**
   Defines JDBC vendor defaults, Open Liberty / JPA / Quarkus / Panache configuration keys and annotations, Docker Compose service matchers, and standalone SQL image hints, validated via Pydantic (`DatabaseRulesCatalog`).
+  - *Rules lookup order:* `load_database_rules()` checks `DATABASE_RULES_PATH` (env var override, set in `backend/Dockerfile` for non-editable installs), then `DEFAULT_RULES_PATH`, then `./code-ingestion-pipeline/config/database-rules.yaml`, then `./config/database-rules.yaml`. If none exist, it fails loudly with `FileNotFoundError` listing the searched paths (no silent empty fallback).
+  - *Hardcoded exceptions:* A few behaviors remain in code rather than `database-rules.yaml`: `PanacheRepository` / `PanacheRepositoryBase` (`java_ast.py`), `CriteriaQuery` / `CriteriaUpdate` / `CriteriaDelete` (`java_ast.py`), the `db2` default vendor in `sql_script_adapter.py`, the `jdbc` skip check in `quarkus_adapter.py`, and the Liberty `<dataSource>` attribute set in `liberty_adapter.py`.
 - **Abstract ports ([`application/ports/database_extraction.py`](../../backend/code-ingestion-pipeline/src/migration_assistant/application/ports/database_extraction.py)):**
   - `QuerySyntaxParser` (`split_script`, `analyze_sql`, `analyze_jpql`)
   - `KeyValueConfigParser`, `XmlConfigParser`, `ComposeConfigParser`
@@ -23,6 +25,8 @@ Database extraction follows `migration_assistant`'s Hexagonal layout so syntax l
     `LibertyJpaBindingAdapter`, `QuarkusDatasourceBindingAdapter`, `JpaAccessAdapter`, `QuarkusPanacheAccessAdapter`, `SqlScriptAdapter`, and `DockerComposeDatastoreAdapter`.
   - *Plug-in extensibility:*
     Future persistence stacks (such as a `QuarkusJakartaNoSqlAdapter` or `SpringDataAdapter`) implement `DatabaseBindingAdapter` / `DatabaseAccessAdapter` and register via `extractor.register_binding_adapter(...)` and `extractor.register_access_adapter(...)`.
+  - *Adapter execution order & `shared_cache` contract:*
+    `DatabaseAccessExtractor` passes a mutable `shared_cache` dict across adapters. `LibertyJpaBindingAdapter` writes `jpa_persistence_units` and `jpa_mapping_files`, which `JpaAccessAdapter` / `java_ast.py` reads; `java_ast.py` caches `java_component_index`; and `SqlScriptAdapter` caches `parsed_sql_by_path`. Custom adapters must respect this ordering if they depend on or populate these keys.
 
 ---
 
@@ -34,9 +38,9 @@ Database extraction follows `migration_assistant`'s Hexagonal layout so syntax l
 |---|---|---|
 | **JPA `persistence.xml`** | `LibertyJpaBindingAdapter` | Parses `<persistence-unit name="…">`, `<jta-data-source>` / `<non-jta-data-source>` (normalizing `java:comp/env/…`), listed `<class>` and `<mapping-file>` declarations, direct JDBC URL properties (`javax.persistence.jdbc.url`, `jakarta.persistence.jdbc.url`, `hibernate.connection.url`), and schema-generation properties (`eclipselink.ddl-generation`, `javax.persistence.schema-generation.database.action`, `jakarta.persistence.schema-generation.database.action`, `hibernate.hbm2ddl.auto`). |
 | **Open Liberty / WebSphere Liberty `server.xml`, `server.env`, `bootstrap.properties`** | `LibertyJpaBindingAdapter` | Parses active `<dataSource>` blocks and `<properties.*>` children (`properties.db2.jcc`, `properties.postgresql`, `properties.derby.embedded`, `properties`, etc.) with `expat` XML comment stripping (`<!-- … -->` blocks are ignored while preserving exact 1-based line spans). Resolves `${env.VAR}` against `.env` files (`DotenvConfigParser`) and `${VAR}` against `<variable>` declarations and `bootstrap.properties` (`JavaPropertiesConfigParser`), retaining every referenced line as source evidence. |
-| **Quarkus / MicroProfile `application.properties`, `microprofile-config.properties`** | `QuarkusDatasourceBindingAdapter` | Parses default and named datasources (`quarkus.datasource.url`, `quarkus.datasource.jdbc.url`, `quarkus.datasource.<name>.*`), `quarkus.datasource.db-kind`, `quarkus.datasource.driver`, `quarkus.hibernate-orm.database.generation`, and `quarkus.hibernate-orm.sql-load-script` via `javaproperties`. Commented lines (`#`, `!`), multi-line `\` continuations, and non-production `%dev.` / `%test.` profile keys are handled per spec; `%prod.` overrides unprefixed defaults. Resolves `${VAR}` and `${VAR:default}` placeholders. |
-| **Standalone SQL / database image components (`db2`, etc.)** | `SqlScriptAdapter` | Extracts database vendor and database name from `CONNECT TO <db>`, `CREATE DATABASE <db>`, `Dockerfile*` (`FROM ibmcom/db2…`, `ENV DBNAME=…`, `ENV POSTGRES_DB=…`), and shell scripts (`db2 connect to <db>`). Reconciles hostless database components against the unique matching `(kind, canonical_database_name)` datastore in the snapshot when unambiguous. |
-| **Docker Compose (`docker-compose*.yml`)** | `DockerComposeDatastoreAdapter` | Extracts `services.<name>` container names, images, ports, and database environment variables (`DBNAME`, `POSTGRES_DB`, `MYSQL_DATABASE`, `MARIADB_DATABASE`) via `PyYAML` line marks to enrich `Datastore.container_name` and attach Compose line evidence when matching hostnames (`storefront-db2`, `postgres`) are present. |
+| **Quarkus / MicroProfile `application.properties`, `microprofile-config.properties`** | `QuarkusDatasourceBindingAdapter` | Parses default and named datasources (`quarkus.datasource.url`, `quarkus.datasource.jdbc.url`, `quarkus.datasource.<name>.*`), `quarkus.datasource.db-kind`, `quarkus.datasource.driver`, `quarkus.hibernate-orm.database.generation`, and `quarkus.hibernate-orm.sql-load-script` (defaulting to `import.sql` when schema generation is active; `no-file` disables it) via `javaproperties`. Schema-generation settings and seed scripts currently attach only to `ds_name == "default"`. Commented lines (`#`, `!`), multi-line `\` continuations, and non-production `%dev.` / `%test.` profile keys are handled per spec; `%prod.` overrides unprefixed defaults. Resolves `${VAR}` and `${VAR:default}` placeholders. |
+| **Standalone SQL / database image components (`db2`, etc.)** | `SqlScriptAdapter` | Extracts database vendor and database name from `CONNECT TO <db>`, `CREATE DATABASE <db>`, `Dockerfile*` (`FROM ibmcom/db2…`, `ENV DBNAME=…`, `ENV POSTGRES_DB=…`), and shell scripts (`db2 connect to <db>`). Note: `config/reference-source.yaml` currently matches exact `Dockerfile` only, omitting `Dockerfile-catalog-native` and `Dockerfile.multistage`. Reconciles hostless database components against the unique matching `(kind, canonical_database_name)` datastore in the snapshot when unambiguous. `standalone_fallback` SQL bindings apply only when a component has no primary bindings and no app-code mappings or class operations. |
+| **Docker Compose (`docker-compose*.yml`)** | `DockerComposeDatastoreAdapter` | Extracts `services.<name>` container names, images, ports, and database environment variables (`DBNAME`, `POSTGRES_DB`, `MYSQL_DATABASE`, `MARIADB_DATABASE`) via `PyYAML` line marks to enrich `Datastore.container_name` and attach Compose line evidence when matching hostnames (`storefront-db2`, `postgres`) are present. `active_compose_paths` is accepted by `DatabaseAccessExtractor.extract(...)` but is not yet wired in `PipelineService.run` or `api.py`, so all Compose files present in `sources` are scanned. |
 
 **Component-scoped JNDI isolation:** JNDI datasource lookups (such as `jdbc/orderds`) resolve strictly within the declaring component's own configuration. Leftover frozen copies—such as `frontend-dojo`'s `CustomerOrderServices/ejbModule/META-INF/persistence.xml` and `Common/*.sql`, where `frontend-dojo`'s `liberty/server.xml` defines no `<dataSource>`—are recorded with `resolution_status = "unresolved"` (`resolution_reason = "unconfigured_jndi"`) and never leak into `monolith`'s resolved Db2 datastore.
 
@@ -52,7 +56,8 @@ Database extraction follows `migration_assistant`'s Hexagonal layout so syntax l
 - **Quarkus Hibernate ORM Panache (`QuarkusPanacheAccessAdapter`):**
   - Active-record entities extending `PanacheEntity` / `PanacheEntityBase` and repository beans implementing `PanacheRepository<T>` / `PanacheRepositoryBase<T, Id>`.
 - **SQL and JPQL analysis (`SqlglotQueryParser` via `sqlglot`):**
-  - Native SQL `SELECT … FROM` (including CTE scope filtering so `WITH cte AS (…) SELECT … FROM cte` resolves only physical tables, comma-separated `FROM` lists, `JOIN` clauses, and Db2 `WITH UR` isolation clauses), `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO`, and DDL (`CONNECT TO`, `CREATE DATABASE`, `CREATE/ALTER/DROP/TRUNCATE TABLE` including Db2 `IN <tablespace>`, `CREATE INDEX … ON`), with `--` and `/* … */` comments stripped via `sqlglot.tokenize()` while preserving 1-based statement line spans.
+  - Native SQL `SELECT … FROM` (including CTE scope filtering so `WITH cte AS (…) SELECT … FROM cte` resolves only physical tables, comma-separated `FROM` lists, `JOIN` clauses, and Db2 `WITH UR` isolation clauses), `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO`, and DDL (`CONNECT TO`, `CREATE DATABASE`, `CREATE/ALTER/DROP/TRUNCATE TABLE` including Db2 `IN <tablespace>`, `CREATE INDEX … ON`).
+  - `sqlglot.tokenize()` strips `--` and `/* … */` comments when splitting statements and building token streams while preserving 1-based statement line spans. However, `stmt_body` slices the raw text, so interior comments rely on `sqlglot.parse_one(..., error_level=sqlglot.ErrorLevel.IGNORE)` with **no dialect specified**. Regex pre-normalizers handle Db2 `WITH UR` / `IN <tablespace>` suffixes and JPQL `JOIN FETCH` / `IN(...)` syntax, and a token-based `_fallback_from_tokens` helper handles DDL statements when `sqlglot.parse_one` cannot parse them.
   - JPQL `SELECT … FROM`, `FROM …`, `JOIN [FETCH] alias.field`, JPA 1.0 `IN(alias.field)` collection joins (resolving both target `@Entity` tables and `@JoinTable` join tables such as `PROD_CAT`), `UPDATE Entity …`, and `DELETE [FROM] Entity …`.
 
 ### 2.3 Access classification and datastore resolution status
@@ -61,10 +66,10 @@ Every extracted `DatabaseAccessFact` carries one of five `access_kind` values an
 
 | `access_kind` | Neo4j relationship | Supported constructs |
 |---|---|---|
-| `read` | `READS_TABLE` | `EntityManager.find`, `getReference`, `refresh`; `SELECT` queries executed via `createNamedQuery`, `createQuery` (JPQL or `CriteriaQuery`), `createNativeQuery`, or JDBC `prepareStatement`/`executeQuery`; Quarkus Panache entity/repository `findById`, `find`, `list`, `listAll`, `stream*`, `count`. |
-| `write` | `WRITES_TABLE` | `EntityManager.persist`, `merge`, `remove`; managed-entity dirty-checking mutations (`entity.setX(…)` / `entity.field = …`) inside `@Transactional` / `@Stateless` persistence classes (excluding transient unpersisted `new Entity()` locals and input DTO parameters); `INSERT`/`UPDATE`/`DELETE`/`MERGE` via JPQL, native SQL, `CriteriaUpdate`/`CriteriaDelete`, Panache `persist*`/`update`/`delete*`, or JDBC `executeUpdate`. |
+| `read` | `READS_TABLE` | `EntityManager.find`, `getReference`, `refresh`; `SELECT` queries executed via `createNamedQuery`, `createQuery` (JPQL or `CriteriaQuery`), `createNativeQuery`, or JDBC `prepareStatement`/`prepareCall`/`executeQuery`/`execute`; Quarkus Panache entity/repository `findById`, `findByIdOptional`, `find`, `list`, `listAll`, `stream*`, `count`. |
+| `write` | `WRITES_TABLE` | `EntityManager.persist`, `merge`, `remove`; managed-entity dirty-checking mutations (`entity.setX(…)` / `entity.field = …`) inside `@Transactional` / `@Stateless` persistence classes (excluding transient unpersisted `new Entity()` locals and input DTO parameters); `INSERT`/`UPDATE`/`DELETE`/`MERGE` via JPQL, native SQL, `CriteriaUpdate`/`CriteriaDelete`, Panache `persist*`/`persistAndFlush`/`update`/`delete*`/`deleteAll`/`deleteById`, or JDBC `executeUpdate`/`execute`. |
 | `mapping_only` | `MAPS_TABLE` | `@Entity`, `@Table`, `@JoinTable`, `@CollectionTable`, `@SecondaryTable`, `orm.xml` `<entity>`/`<table>`/`<join-table>`, and uninvoked `@NamedQuery`/`@NamedNativeQuery` declarations. **Never** interpreted as confirmed `read` or `write`. |
-| `init` | `INITIALIZES_TABLE` / `INITIALIZES_DATASTORE` | SQL DDL and startup seed scripts (`createOrderDB.sql`, `orderdb-data.sql`, `import.sql` via `quarkus.hibernate-orm.sql-load-script`) and schema-generation settings (`quarkus.hibernate-orm.database.generation`, `eclipselink.ddl-generation`, `javax.persistence.schema-generation.database.action`, `hibernate.hbm2ddl.auto`). |
+| `init` | `INITIALIZES_TABLE` / `INITIALIZES_DATASTORE` | SQL DDL (`sql_ddl`), `CONNECT TO` (`sql_connect`), and startup seed scripts (`sql_seed`: `createOrderDB.sql`, `orderdb-data.sql`, `import.sql` via `quarkus.hibernate-orm.sql-load-script`) and schema-generation settings (`quarkus.hibernate-orm.database.generation`, `eclipselink.ddl-generation`, `javax.persistence.schema-generation.database.action`, `hibernate.hbm2ddl.auto`). |
 | `unknown` | `UNKNOWN_DATABASE_ACCESS` | Dynamic/non-constant query strings (`em.createQuery(dynamicVar)`), references to undefined named queries (`em.createNamedQuery("missing")`), dynamic `Class<?>` arguments in `em.find`, or persistence calls on unresolved non-entity types. |
 
 Every `Datastore`, `BINDS_DATASTORE` edge, and access edge also carries an explicit `resolution_status`:
@@ -85,6 +90,7 @@ flowchart TD
     S["Snapshot (snapshot_id)"]
     CS["ComponentState (snapshot_id, repo_id)"]
     C["Component (repo_id)"]
+    CG["CodeGraph (snapshot_id, repo_id)"]
     F["File (snapshot_id, file_id)"]
     SYM["Observation / SymbolObservation (snapshot_id, observation_id)"]
     DS["Datastore (snapshot_id, datastore_id)"]
@@ -93,9 +99,13 @@ flowchart TD
 
     S -->|HAS_COMPONENT| CS
     CS -->|OF_COMPONENT| C
+    CS -->|HAS_CODE_GRAPH| CG
+    CG -->|HAS_MEMBER| SYM
     S -->|SCOPES| DS
     S -->|SCOPES| T
     S -->|HAS_EVIDENCE| EV
+    CS -->|HAS_EVIDENCE| EV
+    F -->|HAS_EVIDENCE| EV
     DS -->|STORES| T
     CS -->|BINDS_DATASTORE| DS
     F -->|BINDS_DATASTORE| DS
@@ -112,13 +122,23 @@ flowchart TD
 ### 3.1 Node keys and properties
 
 - **`Datastore` (`unique: (snapshot_id, datastore_id)`)**:
-  `datastore_key` (for example, `db2:storefront-db2:orderdb`, `postgresql:postgres:postgres`, or `unresolved:<repo_id>:<binding>`), `kind` (`db2`, `postgresql`, …), `host`, `port`, `database_name`, `canonical_database_name`, `container_name`, `resolution_status`, `resolution_reason`, `unresolved_placeholders`, `evidence_ids`, `evidence_locators`.
+  `datastore_key` (for example, `db2:storefront-db2:orderdb`, `postgresql:postgres:postgres`, or `unresolved:<repo_id>:<binding>`), `kind` (`db2`, `postgresql`, …), `host`, `port`, `database_name`, `canonical_database_name`, `container_name`, `repo_id` (set only when `resolution_status != "resolved"`), `resolution_status`, `resolution_reason`, `raw_locator`, `unresolved_placeholders`, `evidence_ids`, `evidence_locators`, `extractor_name`, `extractor_version`.
 - **`Table` (`unique: (snapshot_id, table_id)`)**:
-  Keyed within a snapshot by `(datastore_key, canonical_name)` (`table_key`), keeping duplicated tables on different datastores (such as Db2 `PRODUCT` and PostgreSQL `product`) as distinct physical `Table` nodes while sharing `canonical_name = "product"`. Carries `name`, `canonical_name`, `schema_name`, `naming_source` (`explicit`, `sql`, `jpa_default`), `entity_names`, `resolution_status`, `evidence_ids`, `evidence_locators`.
+  Keyed within a snapshot by `(datastore_key, canonical_name)` (`table_key`), keeping duplicated tables on different datastores (such as Db2 `PRODUCT` and PostgreSQL `product`) as distinct physical `Table` nodes while sharing `canonical_name = "product"`. Carries `table_key`, `datastore_id`, `datastore_key`, `name`, `canonical_name`, `schema_name`, `naming_source` (`explicit`, `sql`, `jpa_default`), `entity_names`, `resolution_status`, `evidence_ids`, `evidence_locators`, `extractor_name`, `extractor_version`.
+- **`BINDS_DATASTORE` (`key: (snapshot_id, binding_name)`)**:
+  Connects `ComponentState` and `File` nodes to `Datastore` nodes. Carries `record_id`, `snapshot_id`, `repo_id`, `datastore_id`, `datastore_key`, `binding_name`, `jndi_name`, `persistence_unit`, `resolution_status`, `resolution_reason`, `raw_locator`, `unresolved_placeholders`, `file_id` (when single-file), `file_ids` (all contributing file IDs), `evidence_ids`, `evidence_locators`, `extractor_name`, `extractor_version`.
 - **Access relationships (`READS_TABLE`, `WRITES_TABLE`, `MAPS_TABLE`, `INITIALIZES_TABLE`, `INITIALIZES_DATASTORE`, `UNKNOWN_DATABASE_ACCESS`)**:
-  Emitted both at the fine-grained `:Observation` / `:File` level (keyed by `record_id`, with primary `span_*` properties) and aggregated at the `:ComponentState` level (keyed by `(snapshot_id, resolution_status)`), carrying `access_kind`, `operations`, `resolution_status`, `resolution_reason`, `query_names`, `entity_names`, `evidence_ids`, and commit-pinned `evidence_locators` (`git:<repo>@<sha>:<path>#L<a>-L<b>`).
+  Emitted both at the fine-grained `:Observation` / `:File` level (keyed by `record_id`, with primary `span_*` properties) and aggregated at the `:ComponentState` level (keyed by `(snapshot_id, resolution_status)`), carrying `record_id`, `snapshot_id`, `repo_id`, `datastore_id`, `datastore_key`, `table_id`, `table_key`, `observation_id`, `file_id`, `access_kind`, `operations`, `resolution_status`, `resolution_reason`, `query_names`, `entity_names`, `evidence_ids`, commit-pinned `evidence_locators` (`git:<repo>@<sha>:<path>#L<a>-L<b>`), `extractor_name`, `extractor_version`, and `span_*` fields.
 
-### 3.2 Example Neo4j verification queries
+### 3.2 Public API and Persistence Entrypoints
+
+- **`extract_database_access(...)`** (`adapters/outbound/database_access.py`): Runs the default `DatabaseAccessExtractor` on loaded sources and Graphify entities, returning a `DatabaseAccessGraph`.
+- **`persist_database_access(graph, *, driver=None)`** (`migration_assistant.api`): Persists a `DatabaseAccessGraph` additively into Neo4j via `Neo4jPersistenceWriter` / `Neo4jDatabaseWriter`.
+- **`load_database_access(snapshot_id, *, driver=None)`** (`migration_assistant.api`): Reads persisted datastores, bindings, tables, and access facts back into a `DatabaseAccessGraph`.
+- **`persist_handoff(handoff_dir, ...)` / `persist-handoff` CLI** (`migration_assistant.api`): Loads `database-access.json` from the handoff directory when present, or falls back to re-extracting database access facts from `sources.jsonl`.
+- **`query_component_table_access(...)`**: Exists only on `Neo4jPersistenceWriter` / `Neo4jDatabaseWriter` (`neo4j.py` / `neo4j_database.py`), **not** on `migration_assistant.api`.
+
+### 3.3 Example Neo4j verification queries
 
 ```cypher
 // 1. Verify monolith confirmed read access to Product on Db2
@@ -159,3 +179,4 @@ RETURN cs.repo_id, r.binding_name, r.resolution_status, r.resolution_reason,
 - **Identifier case folding:** Unquoted SQL and JPA default table identifiers are folded to lowercase `canonical_name` within each datastore so JPA default entity names (such as `Product`) reconcile with SQL DDL/DML (`PRODUCT` in Db2, `product` in PostgreSQL). Databases configured with case-sensitive quoted identifiers that differ only by case in the same datastore are merged under `canonical_name`.
 - **Schema generation settings at runtime:** Static declarations such as `eclipselink.ddl-generation` or `quarkus.hibernate-orm.database.generation` are recorded as `init` (`schema_generation`) facts based on configuration text; whether a container runtime provider applies or ignores them against an existing database schema is not verified dynamically.
 - **Inter-procedural entity tracking:** Managed-entity dirty-checking (`jpa_dirty_write`) inspects `@Transactional` / `@Stateless` classes that inject `EntityManager` and tracks types across local variables, loops, fields, and same-class helper return types, but does not perform whole-program inter-class points-to analysis.
+- **Synthetic test coverage for non-Catalog components:** There is no real `legacy-example-stages` DB-access integration test yet. Monolith, Db2, `frontend-dojo`, and Compose tests in `test_database_access.py` and `test_catalog_handoff_chat.py` use inline synthetic fixtures; only `catalog-service` uses the committed `backend/tests/fixtures/catalog-step-06-handoff/` export.

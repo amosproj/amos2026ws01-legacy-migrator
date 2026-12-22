@@ -7,6 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from migration_assistant.adapters.outbound.database_access import extract_database_access
 from migration_assistant.adapters.outbound.relationship_handoff import read_relationship_handoff
 from shared_contracts.records import SymbolObservationFact
@@ -1091,12 +1093,13 @@ def test_library_syntax_parsers_sqlglot_javaproperties_and_dotenv_preserve_spans
     from migration_assistant.adapters.outbound.database import (
         DotenvConfigParser,
         JavaPropertiesConfigParser,
-        SqlglotQueryParser,
+        SqlglotJpqlQueryParser,
+        SqlglotSqlQueryParser,
     )
+    from migration_assistant.adapters.outbound.database.rules_loader import load_database_rules
     from migration_assistant.domain.database import (
         EntityFieldRelation,
         JpaEntityMeta,
-        load_database_rules,
         make_span,
     )
 
@@ -1137,7 +1140,8 @@ def test_library_syntax_parsers_sqlglot_javaproperties_and_dotenv_preserve_spans
     ]
 
     # 3. sqlglot multi-statement splitter, CTE filtering, Db2 tablespace/WITH UR, and JPQL joins.
-    sql_parser = SqlglotQueryParser()
+    sql_parser = SqlglotSqlQueryParser()
+    jpql_parser = SqlglotJpqlQueryParser()
     script = (
         "-- leading comment\n"
         "CONNECT TO ORDERDB;\n"
@@ -1200,7 +1204,7 @@ def test_library_syntax_parsers_sqlglot_javaproperties_and_dotenv_preserve_spans
             span=dummy_span,
         ),
     }
-    jpql_fetch = sql_parser.analyze_jpql(
+    jpql_fetch = jpql_parser.analyze_jpql(
         "SELECT p FROM Product p JOIN FETCH p.categories c WHERE c.id = ?1",
         entities,
     )
@@ -1208,7 +1212,7 @@ def test_library_syntax_parsers_sqlglot_javaproperties_and_dotenv_preserve_spans
     assert jpql_fetch.entity_names == ("Product", "Category")
     assert jpql_fetch.extra_join_tables == ("PROD_CAT",)
 
-    jpql_in = sql_parser.analyze_jpql(
+    jpql_in = jpql_parser.analyze_jpql(
         "SELECT c FROM Product p, IN(p.categories) c WHERE p.id = :pid",
         entities,
     )
@@ -1370,3 +1374,128 @@ def test_panache_repository_and_custom_plugin_adapter_extensibility() -> None:
         if a.repo_id == "nosql-basket-svc" and a.table_key == "mongodb:mongo-store:cartdb:baskets"
     }
     assert mongo_kinds == {"mapping_only", "write"}
+
+
+def test_load_database_rules_missing_path_and_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from migration_assistant.adapters.outbound.database.rules_loader import (
+        RULES_PATH_ENV_VAR,
+        load_database_rules,
+    )
+
+    missing = tmp_path / "does-not-exist.yaml"
+    with pytest.raises(FileNotFoundError, match=r"does-not-exist\.yaml"):
+        load_database_rules(missing)
+
+    custom_rules = tmp_path / "custom-rules.yaml"
+    custom_rules.write_text(
+        "jdbc_vendors:\n  customdb:\n    kind: customdb\n    default_port: 1234\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(RULES_PATH_ENV_VAR, str(custom_rules))
+    catalog = load_database_rules()
+    assert catalog.jdbc_vendors["customdb"].default_port == 1234
+
+
+def test_parse_datastore_url_non_jdbc_and_table_resource_kind_default() -> None:
+    from migration_assistant.adapters.outbound.database.rules_loader import load_database_rules
+    from migration_assistant.domain.database import parse_datastore_url
+    from shared_contracts.records import TableContext
+
+    rules = load_database_rules()
+
+    denied = parse_datastore_url("mongodb://mongo:27017/cart", rules=rules, allow_non_jdbc=False)
+    assert denied.status == "unsupported"
+    assert denied.kind == "mongodb"
+    assert denied.reason == "unsupported_datastore_scheme"
+
+    allowed = parse_datastore_url("mongodb://mongo:27017/cart", rules=rules, allow_non_jdbc=True)
+    assert allowed.status == "resolved"
+    assert allowed.kind == "mongodb"
+    assert allowed.host == "mongo"
+    assert allowed.port == 27017
+    assert allowed.database_name == "cart"
+
+    assert TableContext.model_fields["resource_kind"].default == "table"
+
+
+def test_multi_module_repo_isolation() -> None:
+    snapshot_id = "1" * 64
+    sha = "2" * 40
+    sources = [
+        # Module A: orders-module (Db2)
+        _source("monorepo", sha, "orders-module/pom.xml", "<project/>"),
+        _source(
+            "monorepo",
+            sha,
+            "orders-module/src/main/resources/META-INF/persistence.xml",
+            (
+                '<persistence><persistence-unit name="orders-pu">'
+                "<jta-data-source>jdbc/appds</jta-data-source>"
+                "</persistence-unit></persistence>"
+            ),
+        ),
+        _source(
+            "monorepo",
+            sha,
+            "orders-module/src/main/liberty/config/server.xml",
+            (
+                '<server><dataSource jndiName="jdbc/appds">'
+                '<properties.db2.jcc serverName="db2-orders" portNumber="50000" '
+                'databaseName="ORDERDB"/>'
+                "</dataSource></server>"
+            ),
+        ),
+        _source(
+            "monorepo",
+            sha,
+            "orders-module/src/main/java/demo/OrderEntity.java",
+            'import javax.persistence.*; @Entity @Table(name="ORDERS") public class OrderEntity {}',
+        ),
+        # Module B: catalog-module (PostgreSQL)
+        _source("monorepo", sha, "catalog-module/pom.xml", "<project/>"),
+        _source(
+            "monorepo",
+            sha,
+            "catalog-module/src/main/resources/META-INF/persistence.xml",
+            (
+                '<persistence><persistence-unit name="catalog-pu">'
+                "<jta-data-source>jdbc/appds</jta-data-source>"
+                "</persistence-unit></persistence>"
+            ),
+        ),
+        _source(
+            "monorepo",
+            sha,
+            "catalog-module/src/main/liberty/config/server.xml",
+            (
+                '<server><dataSource jndiName="jdbc/appds">'
+                '<properties.postgresql serverName="pg-catalog" portNumber="5432" '
+                'databaseName="CATALOGDB"/>'
+                "</dataSource></server>"
+            ),
+        ),
+        _source(
+            "monorepo",
+            sha,
+            "catalog-module/src/main/java/demo/ProductEntity.java",
+            (
+                "import javax.persistence.*; "
+                '@Entity @Table(name="PRODUCTS") public class ProductEntity {}'
+            ),
+        ),
+    ]
+
+    graph = extract_database_access(snapshot_id=snapshot_id, sources=sources)
+    validate_project_contract(graph.model_dump(by_alias=True))
+
+    ds_keys = {d.datastore_key for d in graph.datastores}
+    assert ds_keys == {"db2:db2-orders:orderdb", "postgresql:pg-catalog:catalogdb"}
+    assert all(t.resource_kind == "table" for t in graph.tables)
+
+    tables_by_ds = {t.canonical_name: t.datastore_key for t in graph.tables}
+    assert tables_by_ds == {
+        "orders": "db2:db2-orders:orderdb",
+        "products": "postgresql:pg-catalog:catalogdb",
+    }

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import re
 
-from migration_assistant.adapters.outbound.database.syntax_parsers import SqlglotQueryParser
 from migration_assistant.application.ports.database_extraction import (
     DatabaseAccessAdapter,
     DatabaseBindingAdapter,
-    QuerySyntaxParser,
+    SqlQueryParser,
 )
 from migration_assistant.domain.database import (
     AnalyzedQuery,
@@ -16,8 +15,10 @@ from migration_assistant.domain.database import (
     ComponentAccessInput,
     ComponentAccessOutput,
     ComponentBindingInput,
-    ExtractedAccessOperation,
+    ComponentExtractionCache,
     NormalizedSourceFile,
+    build_access_operation,
+    make_candidate_binding,
     make_span,
 )
 from shared_contracts.source_file import source_lines
@@ -32,34 +33,33 @@ class SqlScriptAdapter(DatabaseBindingAdapter, DatabaseAccessAdapter):
 
     adapter_name = "sql-script"
 
-    def __init__(self, query_parser: QuerySyntaxParser | None = None) -> None:
-        self._query_parser = query_parser or SqlglotQueryParser()
+    def __init__(self, sql_parser: SqlQueryParser) -> None:
+        self._sql_parser = sql_parser
 
     def _parse_component_sql(
         self,
         files: list[NormalizedSourceFile],
-        shared_cache: dict[str, object],
+        cache: ComponentExtractionCache,
     ) -> dict[str, list[tuple[AnalyzedQuery, SourceSpan]]]:
-        cached = shared_cache.get("parsed_sql_by_path")
-        if isinstance(cached, dict):
-            return cached
+        if cache.parsed_sql_by_path is not None:
+            return cache.parsed_sql_by_path
 
         parsed_by_path: dict[str, list[tuple[AnalyzedQuery, SourceSpan]]] = {}
         for src in files:
             if src.language == "sql" or src.path.endswith(".sql"):
                 stmts: list[tuple[AnalyzedQuery, SourceSpan]] = []
-                for stmt_text, st_line, en_line in self._query_parser.split_script(src.content):
-                    analyzed = self._query_parser.analyze_sql(stmt_text, is_script_file=True)
+                for stmt_text, st_line, en_line in self._sql_parser.split_script(src.content):
+                    analyzed = self._sql_parser.analyze_sql(stmt_text, is_script_file=True)
                     if analyzed is None:
                         continue
                     span = make_span(src.repo_id, src.commit_sha, src.path, st_line, en_line)
                     stmts.append((analyzed, span))
                 parsed_by_path[src.path] = stmts
-        shared_cache["parsed_sql_by_path"] = parsed_by_path
+        cache.parsed_sql_by_path = parsed_by_path
         return parsed_by_path
 
     def extract_bindings(self, ctx: ComponentBindingInput) -> list[CandidateDatastoreBinding]:
-        sql_by_path = self._parse_component_sql(ctx.files, ctx.shared_cache)
+        sql_by_path = self._parse_component_sql(ctx.files, ctx.cache)
         connected_dbs: list[tuple[str, SourceSpan]] = [
             (analyzed.connected_database, span)
             for stmts in sql_by_path.values()
@@ -105,6 +105,8 @@ class SqlScriptAdapter(DatabaseBindingAdapter, DatabaseAccessAdapter):
                             file_ids.add(src.file_id)
             elif src.language == "shell" or src.path.endswith(".sh"):
                 for idx, line in enumerate(source_lines(src.content), start=1):
+                    if line.lstrip().startswith("#"):
+                        continue
                     if m := _SHELL_DB2_CONNECT_RE.search(line):
                         kind = kind or "db2"
                         db_name = db_name or m.group(1)
@@ -121,22 +123,16 @@ class SqlScriptAdapter(DatabaseBindingAdapter, DatabaseAccessAdapter):
 
         canon_db = db_name.lower()
         return [
-            CandidateDatastoreBinding(
+            make_candidate_binding(
                 repo_id=ctx.repo_id,
                 binding_name=canon_db,
-                datastore_key=f"{kind}:unspecified:{canon_db}",
                 kind=kind,
                 host=None,
                 port=None,
                 database_name=db_name,
                 canonical_database_name=canon_db,
-                container_name=None,
                 resolution_status="resolved",
-                resolution_reason=None,
-                jndi_name=None,
-                persistence_unit=None,
                 raw_locator=db_name,
-                unresolved_placeholders=[],
                 file_ids=file_ids,
                 spans=spans,
                 standalone_fallback=True,
@@ -144,7 +140,7 @@ class SqlScriptAdapter(DatabaseBindingAdapter, DatabaseAccessAdapter):
         ]
 
     def extract_access(self, ctx: ComponentAccessInput) -> ComponentAccessOutput:
-        sql_by_path = self._parse_component_sql(ctx.files, ctx.shared_cache)
+        sql_by_path = self._parse_component_sql(ctx.files, ctx.cache)
         output = ComponentAccessOutput()
         for src in ctx.files:
             if src.path not in sql_by_path:
@@ -153,7 +149,7 @@ class SqlScriptAdapter(DatabaseBindingAdapter, DatabaseAccessAdapter):
                 if not analyzed.tables:
                     if analyzed.connected_database and analyzed.operation == "sql_ddl":
                         output.operations.append(
-                            ExtractedAccessOperation(
+                            build_access_operation(
                                 access_kind="init",
                                 operation="sql_ddl",
                                 source_span=st_span,
@@ -164,7 +160,7 @@ class SqlScriptAdapter(DatabaseBindingAdapter, DatabaseAccessAdapter):
                     continue
                 for tref in analyzed.tables:
                     output.operations.append(
-                        ExtractedAccessOperation(
+                        build_access_operation(
                             access_kind="init" if analyzed.access_kind != "unknown" else "unknown",
                             operation=analyzed.operation,
                             source_span=st_span,

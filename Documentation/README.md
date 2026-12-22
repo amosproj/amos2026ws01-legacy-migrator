@@ -16,7 +16,7 @@
 ## Research and design records
 
 - [Stage comparison research](stage-comparison-research.md) covers runtime dependencies, database access and deployment wiring.
-- [Architecture validation research](architecture-validation-research.md) defines the two-step LLM validation design, merged `#159` baseline and remaining graph-data gaps (`#130` Phase 2, `#181`–`#184`), and open UI decisions for `#130`.
+- [Architecture validation research](architecture-validation-research.md) defines the two-step LLM validation design, merged `#159` baseline, implemented `#183` database extractor, remaining graph-data gaps (`#130` Phase 2, `#181`, `#182`, `#184`), and open UI decisions for `#130`.
 - [arc42 rendering research](research-arc42-view-rendering-options/arc42-view-rendering.md) includes the historical Mermaid, LikeC4 and Structurizr experiment.
 - [SBOM design research](SBOM/README.md) records the Sprint 02 stack options and their planned component inventories.
 - [Code analysis tool research](research-existing-code-analysis-and-code-to-graph-tooling/tool-evaluation.md) records the extractor evaluation.
