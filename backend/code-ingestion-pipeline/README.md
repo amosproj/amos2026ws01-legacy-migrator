@@ -117,7 +117,7 @@ Components are processed sequentially; selecting all components does not enable
 parallel downloads. Relative configuration paths are resolved from the current
 working directory.
 
-Database extraction rules live in `config/database-rules.yaml`. At runtime, `load_database_rules()` checks `DATABASE_RULES_PATH` (env var override, set in `backend/Dockerfile` for non-editable installs), then `DEFAULT_RULES_PATH`, then `./code-ingestion-pipeline/config/database-rules.yaml`, then `./config/database-rules.yaml`, raising `FileNotFoundError` if none exist. Direct database-extraction dependencies in `backend/pyproject.toml` are `sqlglot`, `javaproperties`, and `python-dotenv`.
+Database extraction rules are defined as typed frozen Python specs (`DatabaseRulesCatalog` / `default_database_rules()` in `migration_assistant.domain.database`) with zero runtime file I/O or container bundling, wired via `create_default_database_extractor(rules=...)`. Direct database-extraction dependencies in `backend/pyproject.toml` are `sqlglot`, `javaproperties`, and `python-dotenv`.
 
 The checkout cache is tied to its source. Use a separate workspace when switching
 sources. The loader checks that component checkouts are clean and match their

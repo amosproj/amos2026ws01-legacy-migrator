@@ -13,7 +13,6 @@ from migration_assistant.adapters.outbound.database.quarkus_adapter import (
     QuarkusDatasourceBindingAdapter,
     QuarkusPanacheAccessAdapter,
 )
-from migration_assistant.adapters.outbound.database.rules_loader import load_database_rules
 from migration_assistant.adapters.outbound.database.sql_script_adapter import SqlScriptAdapter
 from migration_assistant.adapters.outbound.database.syntax_parsers import (
     DotenvConfigParser,
@@ -24,7 +23,7 @@ from migration_assistant.adapters.outbound.database.syntax_parsers import (
     SqlglotSqlQueryParser,
 )
 from migration_assistant.application.database_extractor import DatabaseAccessExtractor
-from migration_assistant.domain.database import DatabaseRulesCatalog
+from migration_assistant.domain.database import DatabaseRulesCatalog, default_database_rules
 
 
 def create_default_database_extractor(
@@ -32,7 +31,7 @@ def create_default_database_extractor(
     rules: DatabaseRulesCatalog | None = None,
 ) -> DatabaseAccessExtractor:
     """Create the default MVP DatabaseAccessExtractor wired with library-backed adapters."""
-    catalog = rules or load_database_rules()
+    catalog = rules or default_database_rules()
     sql_parser = SqlglotSqlQueryParser()
     jpql_parser = SqlglotJpqlQueryParser()
     properties_parser = JavaPropertiesConfigParser()

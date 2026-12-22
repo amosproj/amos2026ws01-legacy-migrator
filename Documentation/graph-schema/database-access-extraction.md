@@ -4,29 +4,31 @@ Implements Research 3c ([`stage-comparison-research.md`](../stage-comparison-res
 
 ## 1. Hexagonal Ports-and-Adapters Architecture
 
-Database extraction follows `migration_assistant`'s Hexagonal layout so syntax lexers/parsers delegate to maintained libraries, framework-specific keys live in a declarative YAML catalog, and new persistence stacks plug in without modifying the orchestrator or Neo4j persistence:
+Database extraction follows `migration_assistant`'s Hexagonal layout so syntax lexers/parsers delegate to maintained libraries, framework-specific rules live in typed frozen Python specs, and new persistence stacks plug in without modifying the orchestrator or Neo4j persistence:
 
-- **Declarative rule catalog ([`config/database-rules.yaml`](../../backend/code-ingestion-pipeline/config/database-rules.yaml) & [`domain/database.py`](../../backend/code-ingestion-pipeline/src/migration_assistant/domain/database.py)):**
-  Defines JDBC vendor defaults, Open Liberty / JPA / Quarkus / Panache configuration keys and annotations, Docker Compose service matchers, and standalone SQL image hints, validated via Pydantic (`DatabaseRulesCatalog`).
-  - *Rules lookup order:* `load_database_rules()` checks `DATABASE_RULES_PATH` (env var override, set in `backend/Dockerfile` for non-editable installs), then `DEFAULT_RULES_PATH`, then `./code-ingestion-pipeline/config/database-rules.yaml`, then `./config/database-rules.yaml`. If none exist, it fails loudly with `FileNotFoundError` listing the searched paths (no silent empty fallback).
-  - *Hardcoded exceptions:* A few behaviors remain in code rather than `database-rules.yaml`: `PanacheRepository` / `PanacheRepositoryBase` (`java_ast.py`), `CriteriaQuery` / `CriteriaUpdate` / `CriteriaDelete` (`java_ast.py`), the `db2` default vendor in `sql_script_adapter.py`, the `jdbc` skip check in `quarkus_adapter.py`, and the Liberty `<dataSource>` attribute set in `liberty_adapter.py`.
+- **Typed rule catalog ([`domain/database.py`](../../backend/code-ingestion-pipeline/src/migration_assistant/domain/database.py)):**
+  Defines JDBC vendor defaults, Open Liberty / JPA / Quarkus / Panache configuration keys and annotations, Docker Compose service matchers, and standalone SQL image hints as frozen Pydantic models (`DatabaseRulesCatalog`), exposed via `DEFAULT_DATABASE_RULES` / `default_database_rules()`. It is pure in-memory with zero runtime file I/O or `Dockerfile` bundling, and is injectable via `create_default_database_extractor(rules=...)` and `DatabaseAccessExtractor(rules=...)`.
+  - *URL parsing:* `parse_datastore_url(...)` (`domain/database.py`) parses JDBC and non-JDBC datastore URIs against the catalog's vendor rules, classifying unsupported schemes explicitly.
+  - *Hardcoded exceptions:* A few behaviors remain in adapter code rather than `DatabaseRulesCatalog`: `PanacheRepository` / `PanacheRepositoryBase`, `CriteriaQuery` / `CriteriaUpdate` / `CriteriaDelete` (in the Java AST collaborators), the `db2` default vendor in `sql_script_adapter.py`, the `jdbc` skip check in `quarkus_adapter.py`, and the Liberty `<dataSource>` attribute set in `liberty_adapter.py`.
 - **Abstract ports ([`application/ports/database_extraction.py`](../../backend/code-ingestion-pipeline/src/migration_assistant/application/ports/database_extraction.py)):**
-  - `QuerySyntaxParser` (`split_script`, `analyze_sql`, `analyze_jpql`)
+  - `SqlQueryParser` (`split_script`, `analyze_sql`) and `JpqlQueryParser` (`analyze_jpql`)
   - `KeyValueConfigParser`, `XmlConfigParser`, `ComposeConfigParser`
   - `ComposeDatastoreAdapter`
   - `DatabaseBindingAdapter` (`extract_bindings`)
   - `DatabaseAccessAdapter` (`extract_access`)
 - **Framework-agnostic orchestrator ([`application/database_extractor.py`](../../backend/code-ingestion-pipeline/src/migration_assistant/application/database_extractor.py)):**
-  `DatabaseAccessExtractor` runs registered `DatabaseBindingAdapter` and `DatabaseAccessAdapter` instances per component, joins AST spans onto Graphify `SymbolObservation` nodes, reconciles container hostnames, and builds `DatabaseAccessGraph`.
+  `DatabaseAccessExtractor` groups loaded sources by `(repo_id, module_root)` (isolating multi-module repositories), runs registered `DatabaseBindingAdapter` and `DatabaseAccessAdapter` instances per module, joins AST spans onto Graphify `SymbolObservation` nodes, reconciles container hostnames, and builds `DatabaseAccessGraph`.
 - **Concrete outbound adapters ([`adapters/outbound/database/`](../../backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/database/)):**
   - *Library-backed syntax parsers ([`syntax_parsers.py`](../../backend/code-ingestion-pipeline/src/migration_assistant/adapters/outbound/database/syntax_parsers.py)):*
-    `SqlglotQueryParser` (`sqlglot`), `JavaPropertiesConfigParser` (`javaproperties`), `DotenvConfigParser` (`python-dotenv`), `ExpatXmlConfigParser` (stdlib `xml.parsers.expat`), and `PyYamlComposeParser` (`PyYAML`).
+    `SqlglotSqlQueryParser` and `SqlglotJpqlQueryParser` (`sqlglot`), `JavaPropertiesConfigParser` (`javaproperties`), `DotenvConfigParser` (`python-dotenv`), `ExpatXmlConfigParser` (stdlib `xml.parsers.expat`), and `PyYamlComposeParser` (`PyYAML`).
+  - *Java AST collaborators:*
+    `java_ast.py` orchestrates `tree-sitter-java` extraction across focused collaborators: `java_tree_helpers.py` (AST/node utilities), `java_entity_scanner.py` (entity, inheritance, and named-query scanning), and `java_operation_analyzer.py` (method-body read/write/dirty-check/query analysis).
   - *MVP framework adapters:*
     `LibertyJpaBindingAdapter`, `QuarkusDatasourceBindingAdapter`, `JpaAccessAdapter`, `QuarkusPanacheAccessAdapter`, `SqlScriptAdapter`, and `DockerComposeDatastoreAdapter`.
   - *Plug-in extensibility:*
     Future persistence stacks (such as a `QuarkusJakartaNoSqlAdapter` or `SpringDataAdapter`) implement `DatabaseBindingAdapter` / `DatabaseAccessAdapter` and register via `extractor.register_binding_adapter(...)` and `extractor.register_access_adapter(...)`.
-  - *Adapter execution order & `shared_cache` contract:*
-    `DatabaseAccessExtractor` passes a mutable `shared_cache` dict across adapters. `LibertyJpaBindingAdapter` writes `jpa_persistence_units` and `jpa_mapping_files`, which `JpaAccessAdapter` / `java_ast.py` reads; `java_ast.py` caches `java_component_index`; and `SqlScriptAdapter` caches `parsed_sql_by_path`. Custom adapters must respect this ordering if they depend on or populate these keys.
+  - *Adapter execution order & typed `ComponentExtractionCache` contract:*
+    `DatabaseAccessExtractor` passes a typed `ComponentExtractionCache` dataclass (`domain/database.py`) across adapters per `(repo_id, module_root)`. `LibertyJpaBindingAdapter` populates `jpa_persistence_units` and `jpa_mapping_files`, which `JpaAccessAdapter` / `java_ast.py` reads; `java_ast.py` caches `java_component_index`; and `SqlScriptAdapter` caches `parsed_sql_by_path`. Custom adapters must respect this ordering if they depend on or populate these fields.
 
 ---
 
@@ -55,7 +57,7 @@ Database extraction follows `migration_assistant`'s Hexagonal layout so syntax l
   - `<entity>`, `<table>` (taking JPA-standard precedence over `@Table`), `<join-table>`, `<collection-table>`, `<named-query>`, and `<named-native-query>`.
 - **Quarkus Hibernate ORM Panache (`QuarkusPanacheAccessAdapter`):**
   - Active-record entities extending `PanacheEntity` / `PanacheEntityBase` and repository beans implementing `PanacheRepository<T>` / `PanacheRepositoryBase<T, Id>`.
-- **SQL and JPQL analysis (`SqlglotQueryParser` via `sqlglot`):**
+- **SQL and JPQL analysis (`SqlglotSqlQueryParser` & `SqlglotJpqlQueryParser` via `sqlglot`):**
   - Native SQL `SELECT … FROM` (including CTE scope filtering so `WITH cte AS (…) SELECT … FROM cte` resolves only physical tables, comma-separated `FROM` lists, `JOIN` clauses, and Db2 `WITH UR` isolation clauses), `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO`, and DDL (`CONNECT TO`, `CREATE DATABASE`, `CREATE/ALTER/DROP/TRUNCATE TABLE` including Db2 `IN <tablespace>`, `CREATE INDEX … ON`).
   - `sqlglot.tokenize()` strips `--` and `/* … */` comments when splitting statements and building token streams while preserving 1-based statement line spans. However, `stmt_body` slices the raw text, so interior comments rely on `sqlglot.parse_one(..., error_level=sqlglot.ErrorLevel.IGNORE)` with **no dialect specified**. Regex pre-normalizers handle Db2 `WITH UR` / `IN <tablespace>` suffixes and JPQL `JOIN FETCH` / `IN(...)` syntax, and a token-based `_fallback_from_tokens` helper handles DDL statements when `sqlglot.parse_one` cannot parse them.
   - JPQL `SELECT … FROM`, `FROM …`, `JOIN [FETCH] alias.field`, JPA 1.0 `IN(alias.field)` collection joins (resolving both target `@Entity` tables and `@JoinTable` join tables such as `PROD_CAT`), `UPDATE Entity …`, and `DELETE [FROM] Entity …`.
@@ -124,7 +126,7 @@ flowchart TD
 - **`Datastore` (`unique: (snapshot_id, datastore_id)`)**:
   `datastore_key` (for example, `db2:storefront-db2:orderdb`, `postgresql:postgres:postgres`, or `unresolved:<repo_id>:<binding>`), `kind` (`db2`, `postgresql`, …), `host`, `port`, `database_name`, `canonical_database_name`, `container_name`, `repo_id` (set only when `resolution_status != "resolved"`), `resolution_status`, `resolution_reason`, `raw_locator`, `unresolved_placeholders`, `evidence_ids`, `evidence_locators`, `extractor_name`, `extractor_version`.
 - **`Table` (`unique: (snapshot_id, table_id)`)**:
-  Keyed within a snapshot by `(datastore_key, canonical_name)` (`table_key`), keeping duplicated tables on different datastores (such as Db2 `PRODUCT` and PostgreSQL `product`) as distinct physical `Table` nodes while sharing `canonical_name = "product"`. Carries `table_key`, `datastore_id`, `datastore_key`, `name`, `canonical_name`, `schema_name`, `naming_source` (`explicit`, `sql`, `jpa_default`), `entity_names`, `resolution_status`, `evidence_ids`, `evidence_locators`, `extractor_name`, `extractor_version`.
+  Keyed within a snapshot by `(datastore_key, canonical_name)` (`table_key`), keeping duplicated tables on different datastores (such as Db2 `PRODUCT` and PostgreSQL `product`) as distinct physical `Table` nodes while sharing `canonical_name = "product"`. Carries `table_key`, `datastore_id`, `datastore_key`, `name`, `canonical_name`, `schema_name`, `resource_kind` (`table`, `collection`, `keyspace`, `bucket`, `prefix`, `unknown`; defaults to `table`), `naming_source` (`explicit`, `sql`, `jpa_default`), `entity_names`, `resolution_status`, `evidence_ids`, `evidence_locators`, `extractor_name`, `extractor_version`.
 - **`BINDS_DATASTORE` (`key: (snapshot_id, binding_name)`)**:
   Connects `ComponentState` and `File` nodes to `Datastore` nodes. Carries `record_id`, `snapshot_id`, `repo_id`, `datastore_id`, `datastore_key`, `binding_name`, `jndi_name`, `persistence_unit`, `resolution_status`, `resolution_reason`, `raw_locator`, `unresolved_placeholders`, `file_id` (when single-file), `file_ids` (all contributing file IDs), `evidence_ids`, `evidence_locators`, `extractor_name`, `extractor_version`.
 - **Access relationships (`READS_TABLE`, `WRITES_TABLE`, `MAPS_TABLE`, `INITIALIZES_TABLE`, `INITIALIZES_DATASTORE`, `UNKNOWN_DATABASE_ACCESS`)**:

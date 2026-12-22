@@ -7,8 +7,6 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from migration_assistant.adapters.outbound.database_access import extract_database_access
 from migration_assistant.adapters.outbound.relationship_handoff import read_relationship_handoff
 from shared_contracts.records import SymbolObservationFact
@@ -1096,14 +1094,14 @@ def test_library_syntax_parsers_sqlglot_javaproperties_and_dotenv_preserve_spans
         SqlglotJpqlQueryParser,
         SqlglotSqlQueryParser,
     )
-    from migration_assistant.adapters.outbound.database.rules_loader import load_database_rules
     from migration_assistant.domain.database import (
         EntityFieldRelation,
         JpaEntityMeta,
+        default_database_rules,
         make_span,
     )
 
-    rules = load_database_rules()
+    rules = default_database_rules()
     assert rules.jdbc_vendors["db2"].default_port == 50000
     assert rules.jdbc_vendors["postgresql"].default_port == 5432
 
@@ -1376,34 +1374,53 @@ def test_panache_repository_and_custom_plugin_adapter_extensibility() -> None:
     assert mongo_kinds == {"mapping_only", "write"}
 
 
-def test_load_database_rules_missing_path_and_env_override(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from migration_assistant.adapters.outbound.database.rules_loader import (
-        RULES_PATH_ENV_VAR,
-        load_database_rules,
+def test_default_database_rules_are_pure_in_memory_and_injectable() -> None:
+    from migration_assistant.adapters.outbound.database import create_default_database_extractor
+    from migration_assistant.domain.database import (
+        DEFAULT_DATABASE_RULES,
+        DatabaseRulesCatalog,
+        JdbcVendorRule,
+        default_database_rules,
+        parse_datastore_url,
     )
 
-    missing = tmp_path / "does-not-exist.yaml"
-    with pytest.raises(FileNotFoundError, match=r"does-not-exist\.yaml"):
-        load_database_rules(missing)
+    rules = default_database_rules()
+    assert rules is DEFAULT_DATABASE_RULES
+    assert rules.jdbc_vendors["db2"].default_port == 50000
+    assert rules.jdbc_vendors["postgresql"].default_port == 5432
+    assert rules.liberty.vendor_keywords["db2"] == "db2"
+    assert rules.liberty.vendor_keywords["postgres"] == "postgresql"
+    assert {ds.kind for ds in rules.docker_compose.datastores} == {
+        "postgresql",
+        "db2",
+        "mysql",
+        "mariadb",
+    }
+    assert rules.standalone_sql.image_vendor_keywords["db2"] == "db2"
+    assert rules.standalone_sql.env_database_keys["postgresql"] == ("POSTGRES_DB",)
 
-    custom_rules = tmp_path / "custom-rules.yaml"
-    custom_rules.write_text(
-        "jdbc_vendors:\n  customdb:\n    kind: customdb\n    default_port: 1234\n",
-        encoding="utf-8",
+    custom_catalog = DatabaseRulesCatalog(
+        jdbc_vendors={
+            **rules.jdbc_vendors,
+            "customdb": JdbcVendorRule(kind="customdb", default_port=1234, embedded=False),
+        }
     )
-    monkeypatch.setenv(RULES_PATH_ENV_VAR, str(custom_rules))
-    catalog = load_database_rules()
-    assert catalog.jdbc_vendors["customdb"].default_port == 1234
+    parsed = parse_datastore_url("jdbc:customdb://custom-host/mydb", rules=custom_catalog)
+    assert parsed.status == "resolved"
+    assert parsed.kind == "customdb"
+    assert parsed.host == "custom-host"
+    assert parsed.port == 1234
+    assert parsed.database_name == "mydb"
+
+    extractor = create_default_database_extractor(rules=custom_catalog)
+    assert extractor.rules is custom_catalog
 
 
 def test_parse_datastore_url_non_jdbc_and_table_resource_kind_default() -> None:
-    from migration_assistant.adapters.outbound.database.rules_loader import load_database_rules
-    from migration_assistant.domain.database import parse_datastore_url
+    from migration_assistant.domain.database import default_database_rules, parse_datastore_url
     from shared_contracts.records import TableContext
 
-    rules = load_database_rules()
+    rules = default_database_rules()
 
     denied = parse_datastore_url("mongodb://mongo:27017/cart", rules=rules, allow_non_jdbc=False)
     assert denied.status == "unsupported"

@@ -1,4 +1,4 @@
-"""Domain models, declarative YAML rule catalog, and helpers for database extraction (#183)."""
+"""Domain models, typed Python rule catalog, and helpers for database extraction (#183)."""
 
 from __future__ import annotations
 
@@ -46,8 +46,51 @@ def make_span(
 
 
 # ---------------------------------------------------------------------------
-# 1. Declarative YAML rules catalog models
+# 1. Typed Python rules catalog models
 # ---------------------------------------------------------------------------
+
+
+def _default_jdbc_vendors() -> dict[str, JdbcVendorRule]:
+    return {
+        "postgresql": JdbcVendorRule(kind="postgresql", default_port=5432, embedded=False),
+        "postgres": JdbcVendorRule(kind="postgresql", default_port=5432, embedded=False),
+        "db2": JdbcVendorRule(kind="db2", default_port=50000, embedded=False),
+        "mysql": JdbcVendorRule(kind="mysql", default_port=3306, embedded=False),
+        "mariadb": JdbcVendorRule(kind="mariadb", default_port=3306, embedded=False),
+        "sqlserver": JdbcVendorRule(kind="sqlserver", default_port=1433, embedded=False),
+        "oracle": JdbcVendorRule(kind="oracle", default_port=1521, embedded=False),
+        "h2": JdbcVendorRule(kind="h2", default_port=None, embedded=True),
+        "derby": JdbcVendorRule(kind="derby", default_port=None, embedded=True),
+        "sqlite": JdbcVendorRule(kind="sqlite", default_port=None, embedded=True),
+    }
+
+
+def _default_liberty_vendor_keywords() -> dict[str, str]:
+    return {
+        "db2": "db2",
+        "postgres": "postgresql",
+        "derby": "derby",
+        "mysql": "mysql",
+        "mariadb": "mariadb",
+    }
+
+
+def _default_standalone_image_vendor_keywords() -> dict[str, str]:
+    return {
+        "db2": "db2",
+        "postgres": "postgresql",
+        "mysql": "mysql",
+        "mariadb": "mariadb",
+    }
+
+
+def _default_standalone_env_database_keys() -> dict[str, tuple[str, ...]]:
+    return {
+        "db2": ("DBNAME",),
+        "postgresql": ("POSTGRES_DB",),
+        "mysql": ("MYSQL_DATABASE",),
+        "mariadb": ("MARIADB_DATABASE",),
+    }
 
 
 class _StrictRuleModel(BaseModel):
@@ -65,7 +108,7 @@ class LibertyRules(_StrictRuleModel):
     env_file_names: tuple[str, ...] = ("server.env",)
     bootstrap_file_names: tuple[str, ...] = ("bootstrap.properties",)
     jndi_prefixes_to_strip: tuple[str, ...] = ("java:comp/env/",)
-    vendor_keywords: dict[str, str] = Field(default_factory=dict)
+    vendor_keywords: dict[str, str] = Field(default_factory=_default_liberty_vendor_keywords)
 
 
 class JpaXmlTagRules(_StrictRuleModel):
@@ -213,25 +256,66 @@ class ComposeDatastoreMatcherRule(_StrictRuleModel):
 
 class DockerComposeRules(_StrictRuleModel):
     file_prefixes: tuple[str, ...] = ("docker-compose",)
-    datastores: tuple[ComposeDatastoreMatcherRule, ...] = ()
+    datastores: tuple[ComposeDatastoreMatcherRule, ...] = (
+        ComposeDatastoreMatcherRule(
+            kind="postgresql",
+            keywords=("postgres",),
+            database_env_keys=("POSTGRES_DB", "POSTGRES_USER"),
+            indicator_env_keys=("POSTGRES_DB", "POSTGRES_PASSWORD"),
+            default_database="postgres",
+        ),
+        ComposeDatastoreMatcherRule(
+            kind="db2",
+            keywords=("db2",),
+            database_env_keys=("DBNAME",),
+            indicator_env_keys=("DBNAME",),
+            default_database=None,
+        ),
+        ComposeDatastoreMatcherRule(
+            kind="mysql",
+            keywords=("mysql",),
+            database_env_keys=("MYSQL_DATABASE",),
+            indicator_env_keys=("MYSQL_DATABASE", "MYSQL_ROOT_PASSWORD"),
+            default_database=None,
+        ),
+        ComposeDatastoreMatcherRule(
+            kind="mariadb",
+            keywords=("mariadb",),
+            database_env_keys=("MARIADB_DATABASE",),
+            indicator_env_keys=("MARIADB_DATABASE", "MARIADB_ROOT_PASSWORD"),
+            default_database=None,
+        ),
+    )
 
 
 class StandaloneSqlRules(_StrictRuleModel):
     dockerfile_prefixes: tuple[str, ...] = ("Dockerfile",)
-    image_vendor_keywords: dict[str, str] = Field(default_factory=dict)
-    env_database_keys: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    image_vendor_keywords: dict[str, str] = Field(
+        default_factory=_default_standalone_image_vendor_keywords
+    )
+    env_database_keys: dict[str, tuple[str, ...]] = Field(
+        default_factory=_default_standalone_env_database_keys
+    )
 
 
 class DatabaseRulesCatalog(_StrictRuleModel):
-    """Validated declarative configuration catalog for database extraction adapters."""
+    """Validated typed configuration catalog for database extraction adapters."""
 
-    jdbc_vendors: dict[str, JdbcVendorRule] = Field(default_factory=dict)
+    jdbc_vendors: dict[str, JdbcVendorRule] = Field(default_factory=_default_jdbc_vendors)
     liberty: LibertyRules = Field(default_factory=LibertyRules)
     jpa: JpaRules = Field(default_factory=JpaRules)
     quarkus: QuarkusRules = Field(default_factory=QuarkusRules)
     jdbc_api: JdbcApiRules = Field(default_factory=JdbcApiRules)
     docker_compose: DockerComposeRules = Field(default_factory=DockerComposeRules)
     standalone_sql: StandaloneSqlRules = Field(default_factory=StandaloneSqlRules)
+
+
+DEFAULT_DATABASE_RULES = DatabaseRulesCatalog()
+
+
+def default_database_rules() -> DatabaseRulesCatalog:
+    """Return the immutable in-memory default database extraction rule catalog."""
+    return DEFAULT_DATABASE_RULES
 
 
 # ---------------------------------------------------------------------------
