@@ -28,6 +28,7 @@ LANGUAGE_BY_EXTENSION = {
     ".java": "java",
     ".xml": "xml",
     ".properties": "properties",
+    ".env": "env",
     ".sql": "sql",
     ".conf": "nginx-conf",
     ".yaml": "yaml",

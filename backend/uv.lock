@@ -261,6 +261,15 @@ wheels = [
 ]
 
 [[package]]
+name = "javaproperties"
+version = "0.8.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/62/b6/366850e576cc9052b0f5ace2b554d061be9370d95c08b69d0de7212591b2/javaproperties-0.8.2.tar.gz", hash = "sha256:f780d17ca12d57da58519dcf9d821cbcdb6f98a8b5af661013e31a5050c59a0f", size = 40602, upload-time = "2024-12-01T12:48:28.023Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fd/be/cf9d60226f19072d6033dd2696782446272c147f4527c1906ae99b784dcc/javaproperties-0.8.2-py3-none-any.whl", hash = "sha256:30141f83c45b574e204ee8170071535815994f468726813ec90f2d7f9fa6e7c1", size = 23734, upload-time = "2024-12-01T12:48:16.949Z" },
+]
+
+[[package]]
 name = "neo4j"
 version = "6.4.1"
 source = { registry = "https://pypi.org/simple" }
@@ -698,6 +707,15 @@ wheels = [
 ]
 
 [[package]]
+name = "sqlglot"
+version = "30.41.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6c/81/f3df947b2da58b47e6e69d6af742d801e6152ab97a599a9ade13320319d7/sqlglot-30.41.0.tar.gz", hash = "sha256:82c34854caa8a70e8d7eb0527fed35a093a0625caa88537dee4ef9bee3d82fec", size = 6391389, upload-time = "2026-12-17T20:45:39.729Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f2/22/c0e526d34dfbc370daf1813558f023c412b71b0d088a6fee375cb58b289d/sqlglot-30.41.0-py3-none-any.whl", hash = "sha256:fe974bf4560d68a748c2defe14eba2873af6308a16fb43aa482d7539d86ae502", size = 900607, upload-time = "2026-12-17T20:45:38.151Z" },
+]
+
+[[package]]
 name = "starlette"
 version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
@@ -718,12 +736,15 @@ dependencies = [
     { name = "fastapi" },
     { name = "graphifyy" },
     { name = "httpx2" },
+    { name = "javaproperties" },
     { name = "neo4j" },
     { name = "networkx" },
     { name = "numpy" },
     { name = "pydantic" },
+    { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "rapidfuzz" },
+    { name = "sqlglot" },
     { name = "tree-sitter" },
     { name = "tree-sitter-bash" },
     { name = "tree-sitter-c" },
@@ -765,12 +786,15 @@ requires-dist = [
     { name = "fastapi", specifier = "==0.141.1" },
     { name = "graphifyy", specifier = "==0.9.100" },
     { name = "httpx2", specifier = "==2.16.0" },
+    { name = "javaproperties", specifier = "==0.8.2" },
     { name = "neo4j", specifier = "==6.4.1" },
     { name = "networkx", specifier = "==3.7" },
     { name = "numpy", specifier = "==2.5.4" },
     { name = "pydantic", specifier = ">=2" },
+    { name = "python-dotenv", specifier = "==1.2.4" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "rapidfuzz", specifier = "==3.14.6" },
+    { name = "sqlglot", specifier = "==30.41.0" },
     { name = "tree-sitter", specifier = "==0.25.2" },
     { name = "tree-sitter-bash", specifier = "==0.25.1" },
     { name = "tree-sitter-c", specifier = "==0.24.2" },

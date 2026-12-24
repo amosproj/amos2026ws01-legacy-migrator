@@ -7,7 +7,7 @@ from migration_assistant.domain.checkout import CheckoutResult, ComponentCheckou
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from migration_assistant.domain.reference_source import ReferenceSourceConfig
 from migration_assistant.domain.sources import LoadResult, SourceFile
-from shared_contracts.records import GraphContext
+from shared_contracts.records import DatabaseAccessGraph, GraphContext
 
 
 class SourceLoader(Protocol):
@@ -43,3 +43,5 @@ class PersistenceWriter(Protocol):
     ) -> None: ...
 
     def persist_context(self, context: GraphContext) -> None: ...
+
+    def persist_database_access(self, graph: DatabaseAccessGraph) -> None: ...

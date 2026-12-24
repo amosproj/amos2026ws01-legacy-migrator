@@ -1920,6 +1920,24 @@
       "source": "PyPI registry",
       "sourceUrl": "https://pypi.org/pypi/iniconfig/2.3.1/json"
     },
+    "pypi:javaproperties@0.8.2": {
+      "artifact": {
+        "filename": "javaproperties-0.8.2-py3-none-any.whl",
+        "sha256": "30141f83c45b574e204ee8170071535815994f468726813ec90f2d7f9fa6e7c1",
+        "sha512": "be5f83dca209dc9a532b79dcc07230bc8c785e18ea1068d184cb382a3267906ac55e5910b1af583060f352de895e09a92e4eb9cbd156787423bfaac084049451",
+        "url": "https://files.pythonhosted.org/packages/fd/be/cf9d60226f19072d6033dd2696782446272c147f4527c1906ae99b784dcc/javaproperties-0.8.2-py3-none-any.whl"
+      },
+      "creatorContactChecked": true,
+      "creatorLookupResponseSha256": "6d9d31cb20d081c3ca0773b784f78aef25cb8a8f28d111a397e008aaa63fba9d",
+      "creatorLookupUrl": "https://pypi.org/pypi/javaproperties/0.8.2/json",
+      "originator": "John Thorvald Wodder II",
+      "originatorEmail": "javaproperties@varonathe.org",
+      "originatorUrl": "https://github.com/jwodder/javaproperties",
+      "responseSha256": "6d9d31cb20d081c3ca0773b784f78aef25cb8a8f28d111a397e008aaa63fba9d",
+      "retrievedAt": "2026-12-21T20:52:12Z",
+      "source": "PyPI registry",
+      "sourceUrl": "https://pypi.org/pypi/javaproperties/0.8.2/json"
+    },
     "pypi:neo4j@6.4.1": {
       "artifact": {
         "filename": "neo4j-6.4.1-py3-none-any.whl",
@@ -2145,6 +2163,24 @@
       "retrievedAt": "2026-11-21T19:10:50Z",
       "source": "PyPI registry",
       "sourceUrl": "https://pypi.org/pypi/ruff/0.16.8/json"
+    },
+    "pypi:sqlglot@30.41.0": {
+      "artifact": {
+        "filename": "sqlglot-30.41.0-py3-none-any.whl",
+        "sha256": "fe974bf4560d68a748c2defe14eba2873af6308a16fb43aa482d7539d86ae502",
+        "sha512": "7eb18c8af9281b28eb210404bd72ae83ca5a8f620decd94fd56e2614e482bf87d5bd3c5965d39f023abfa15f5a048ba74c29d289f6be4161a781ab9ef41fc49e",
+        "url": "https://files.pythonhosted.org/packages/f2/22/c0e526d34dfbc370daf1813558f023c412b71b0d088a6fee375cb58b289d/sqlglot-30.41.0-py3-none-any.whl"
+      },
+      "creatorContactChecked": true,
+      "creatorLookupResponseSha256": "b439cccbcdf9f460a94c3083c7b2f02a65921941e43ed14476864342c4af55f5",
+      "creatorLookupUrl": "https://pypi.org/pypi/sqlglot/30.41.0/json",
+      "originator": "Toby Mao",
+      "originatorEmail": "toby.mao@gmail.com",
+      "originatorUrl": "https://github.com/tobymao/sqlglot",
+      "responseSha256": "b439cccbcdf9f460a94c3083c7b2f02a65921941e43ed14476864342c4af55f5",
+      "retrievedAt": "2026-12-21T20:52:12Z",
+      "source": "PyPI registry",
+      "sourceUrl": "https://pypi.org/pypi/sqlglot/30.41.0/json"
     },
     "pypi:starlette@1.10.0": {
       "artifact": {

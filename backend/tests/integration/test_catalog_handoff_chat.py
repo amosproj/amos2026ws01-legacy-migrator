@@ -4,8 +4,10 @@ import json
 import os
 import shutil
 from collections.abc import Iterator
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,16 +16,21 @@ from neo4j import GraphDatabase
 from app import main
 from app.llm import MockLlmProvider
 from app.source_loader_adapter import LoaderFragmentFetcher
+from migration_assistant.adapters.outbound.database_access import extract_database_access
+from migration_assistant.adapters.outbound.neo4j import Neo4jPersistenceWriter
 from migration_assistant.adapters.outbound.relationship_handoff import read_relationship_handoff
 from migration_assistant.api import (
     associate_snapshot_context,
+    load_database_access,
     load_snapshot,
     load_snapshot_context,
     persist_handoff,
 )
+from migration_assistant.application.graph_context import build_graph_context
 from migration_assistant.domain.pipeline import RelationshipHandoffResult
 from shared_contracts.records import (
     SnapshotIdentity,
+    SourceSpan,
     SymbolObservationFact,
     UnresolvedSymbolObservationFact,
 )
@@ -119,6 +126,12 @@ def persisted_catalog_handoff(
             )
             driver.execute_query(
                 "MATCH (n:Observation {snapshot_id: $snapshot_id}) DETACH DELETE n",
+                snapshot_id=handoff.snapshot_id,
+                database_="neo4j",
+            )
+            driver.execute_query(
+                "MATCH (n) WHERE (n:Table OR n:Datastore) AND n.snapshot_id = $snapshot_id "
+                "DETACH DELETE n",
                 snapshot_id=handoff.snapshot_id,
                 database_="neo4j",
             )
@@ -358,3 +371,340 @@ def test_catalog_handoff_persists_ownership_paths_and_supports_context_associati
     restored = load_snapshot(snapshot_id)
     assert restored.all_entities == persisted_catalog_handoff.all_entities
     assert restored.all_relationships == persisted_catalog_handoff.all_relationships
+
+
+@NEO4J_REQUIRED
+def test_verifies_monolith_db2_product_access_and_catalog_postgresql_updates_in_neo4j(
+    persisted_catalog_handoff: RelationshipHandoffResult,
+) -> None:
+    """Verify Research 3c Catalog PostgreSQL updates and Monolith Db2 Product reads via Neo4j."""
+    catalog_snapshot = persisted_catalog_handoff.snapshot_id
+    uri = os.environ["NEO4J_QUERY_TEST_URI"]
+
+    # 1. Verify committed Catalog step-06 fixture database access persisted via `persist_handoff`.
+    restored_catalog_db = load_database_access(catalog_snapshot)
+    assert [d.datastore_key for d in restored_catalog_db.datastores] == [
+        "postgresql:postgres:postgres"
+    ]
+    assert {t.canonical_name for t in restored_catalog_db.tables} == {
+        "category",
+        "product",
+        "productcategory",
+    }
+
+    with GraphDatabase.driver(uri, auth=("neo4j", "change-this")) as driver:
+        pg_updates, _, _ = driver.execute_query(
+            "MATCH (:Snapshot {snapshot_id: $snapshot_id})-[:HAS_COMPONENT]->"
+            "(cs:ComponentState)-[:OF_COMPONENT]->(c:Component {repo_id: $repo_id}) "
+            "MATCH (cs)-[:HAS_CODE_GRAPH]->(:CodeGraph)-[:HAS_MEMBER]->"
+            "(sym:SymbolObservation)-[r:WRITES_TABLE {resolution_status: 'resolved'}]->"
+            "(t:Table {canonical_name: 'product'})<-[:STORES]-"
+            "(ds:Datastore {kind: 'postgresql', resolution_status: 'resolved'}) "
+            "MATCH (ev:Evidence)-[:EVIDENCES]->(t) "
+            "RETURN c.repo_id AS repo, sym.name AS symbol, r.access_kind AS access_kind, "
+            "r.operations AS operations, r.evidence_locators AS locators, "
+            "ds.host AS host, ds.port AS port, ds.database_name AS db_name, "
+            "count(DISTINCT ev) AS table_ev_count",
+            snapshot_id=catalog_snapshot,
+            repo_id=REPOSITORY,
+            database_="neo4j",
+        )
+        assert len(pg_updates) == 1
+        upd = pg_updates[0]
+        assert (upd["repo"], upd["symbol"], upd["access_kind"], upd["operations"]) == (
+            REPOSITORY,
+            ".update()",
+            "write",
+            ["jpa_persist"],
+        )
+        assert (upd["host"], upd["port"], upd["db_name"]) == ("postgres", 5432, "postgres")
+        assert upd["table_ev_count"] >= 1
+        assert any("ProductResource.java#L65-L65" in loc for loc in upd["locators"])
+        assert any("application.properties#L6-L6" in loc for loc in upd["locators"])
+
+        # Mapping-only and initialization edges must never appear as WRITES_TABLE.
+        pc_writes, _, _ = driver.execute_query(
+            "MATCH (:Table {snapshot_id: $snapshot_id, canonical_name: 'productcategory'})"
+            "<-[r:WRITES_TABLE]-() RETURN count(r) AS cnt",
+            snapshot_id=catalog_snapshot,
+            database_="neo4j",
+        )
+        assert pc_writes[0]["cnt"] == 0
+
+        # 2. Persist a combined multi-component step-06 snapshot (Monolith + Catalog + Db2 + Dojo)
+        #    and verify monolith Product read on Db2 alongside Catalog Product update on PostgreSQL.
+        combined_snapshot = f"step06-db-verify-{uuid4().hex}"
+        sha_mono = "73ab85c" + "0" * 33
+        sha_db2 = "129ed26" + "0" * 33
+        sha_dojo = "3b8b20d" + "0" * 33
+        catalog_sources = [
+            json.loads(line)
+            for line in (FIXTURE_DIR / "sources.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        mono_sources = [
+            {
+                "repoId": "legacy-example-monolith",
+                "commitSha": sha_mono,
+                "path": "src/main/resources/META-INF/persistence.xml",
+                "language": "xml",
+                "content": (
+                    '<persistence><persistence-unit name="jpa-unit">'
+                    "<jta-data-source>jdbc/orderds</jta-data-source>"
+                    "</persistence-unit></persistence>"
+                ),
+            },
+            {
+                "repoId": "legacy-example-monolith",
+                "commitSha": sha_mono,
+                "path": "src/main/liberty/config/server.xml",
+                "language": "xml",
+                "content": (
+                    "<server>"
+                    '<!-- <dataSource jndiName="jdbc/orderds"><properties.db2.jcc '
+                    'serverName="inactive" databaseName="OLD"/></dataSource> -->'
+                    '<dataSource jndiName="jdbc/orderds"><properties.db2.jcc '
+                    'serverName="storefront-db2" portNumber="50000" databaseName="ORDERDB"/>'
+                    "</dataSource></server>"
+                ),
+            },
+            {
+                "repoId": "legacy-example-monolith",
+                "commitSha": sha_mono,
+                "path": "src/main/java/org/pwte/example/domain/Product.java",
+                "language": "java",
+                "content": (
+                    "package org.pwte.example.domain;\n"
+                    "import javax.persistence.Entity;\n"
+                    "@Entity\npublic class Product {}\n"
+                ),
+            },
+            {
+                "repoId": "legacy-example-monolith",
+                "commitSha": sha_mono,
+                "path": "src/main/java/org/pwte/example/domain/Category.java",
+                "language": "java",
+                "content": (
+                    "package org.pwte.example.domain;\n"
+                    "import javax.persistence.Entity;\n"
+                    "@Entity\npublic class Category {}\n"
+                ),
+            },
+            {
+                "repoId": "legacy-example-monolith",
+                "commitSha": sha_mono,
+                "path": "src/main/java/org/pwte/example/service/CustomerOrderServicesImpl.java",
+                "language": "java",
+                "content": (
+                    "package org.pwte.example.service;\n"
+                    "import org.pwte.example.domain.Product;\n"
+                    "import javax.persistence.*;\n"
+                    "public class CustomerOrderServicesImpl {\n"
+                    "  @PersistenceContext EntityManager em;\n"
+                    "  public Product loadProduct(int id) { return em.find(Product.class, id); }\n"
+                    "  public Object dynamicLookup(String q) {\n"
+                    "    return em.createQuery(q).getResultList();\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            },
+            {
+                "repoId": "legacy-example-db2",
+                "commitSha": sha_db2,
+                "path": "createOrderDB.sql",
+                "language": "sql",
+                "content": (
+                    "CONNECT TO ORDERDB;\n"
+                    "CREATE TABLE PRODUCT (PRODUCT_ID INT NOT NULL);\n"
+                    "CREATE TABLE CATEGORY (CAT_ID INT NOT NULL);\n"
+                    "CREATE TABLE FAVORITES (FAV_ID INT NOT NULL);\n"
+                ),
+            },
+            {
+                "repoId": "legacy-example-frontend-dojo",
+                "commitSha": sha_dojo,
+                "path": "CustomerOrderServices/ejbModule/META-INF/persistence.xml",
+                "language": "xml",
+                "content": (
+                    '<persistence><persistence-unit name="CustomerOrderServices">'
+                    "<jta-data-source>jdbc/orderds</jta-data-source>"
+                    "</persistence-unit></persistence>"
+                ),
+            },
+        ]
+        all_sources = [*catalog_sources, *mono_sources]
+
+        def _mk_sym(repo: str, sha: str, path: str, kind: str, name: str, s: int, e: int):
+            oid = sha256(f"{combined_snapshot}:{repo}:{path}:{name}".encode()).hexdigest()
+            return SymbolObservationFact(
+                schema_version="1.0.0",
+                record_type="SymbolObservation",
+                record_id=sha256(f"rec:{oid}".encode()).hexdigest(),
+                snapshot_id=combined_snapshot,
+                observation_id=oid,
+                kind=kind,
+                name=name,
+                qualified_name=f"{path}::{name}",
+                repo_id=repo,
+                source_span=SourceSpan(
+                    repo_id=repo, commit_sha=sha, path=path, start_line=s, end_line=e
+                ),
+            )
+
+        comb_symbols = [
+            *(
+                fact.model_copy(
+                    update={
+                        "snapshot_id": combined_snapshot,
+                        "record_id": sha256(
+                            f"{combined_snapshot}:{fact.observation_id}".encode()
+                        ).hexdigest(),
+                    }
+                )
+                for fact in persisted_catalog_handoff.all_entities.values()
+                if isinstance(fact, SymbolObservationFact)
+            ),
+            _mk_sym(
+                "legacy-example-monolith",
+                sha_mono,
+                "src/main/java/org/pwte/example/domain/Product.java",
+                "class",
+                "Product",
+                3,
+                4,
+            ),
+            _mk_sym(
+                "legacy-example-monolith",
+                sha_mono,
+                "src/main/java/org/pwte/example/domain/Category.java",
+                "class",
+                "Category",
+                3,
+                4,
+            ),
+            _mk_sym(
+                "legacy-example-monolith",
+                sha_mono,
+                "src/main/java/org/pwte/example/service/CustomerOrderServicesImpl.java",
+                "method",
+                ".loadProduct()",
+                6,
+                6,
+            ),
+            _mk_sym(
+                "legacy-example-monolith",
+                sha_mono,
+                "src/main/java/org/pwte/example/service/CustomerOrderServicesImpl.java",
+                "method",
+                ".dynamicLookup()",
+                7,
+                9,
+            ),
+        ]
+        comb_entities = {s.record_id: s for s in comb_symbols}
+        comb_handoff = RelationshipHandoffResult(
+            snapshot_id=combined_snapshot,
+            entity_count=len(comb_entities),
+            relationship_count=0,
+            all_entities=comb_entities,
+            all_relationships={},
+        )
+        comb_ctx = build_graph_context(
+            snapshot_id=combined_snapshot,
+            entities=comb_entities,
+            relationships={},
+            sources=all_sources,
+            project_id="legacy-example-stages",
+            stage_id="step-06",
+            has_run_metadata=True,
+        )
+        comb_db = extract_database_access(
+            snapshot_id=combined_snapshot,
+            sources=all_sources,
+            entities=comb_entities,
+        )
+
+        writer = Neo4jPersistenceWriter(driver)
+        try:
+            writer.persist_handoff(comb_handoff, context=comb_ctx)
+            writer.persist_database_access(comb_db)
+            # Idempotent second write must create zero duplicates and preserve existing entities.
+            writer.persist_database_access(comb_db)
+            assert writer.load_entities(combined_snapshot) == comb_entities
+
+            mono_db2_reads = writer.query_component_table_access(
+                combined_snapshot,
+                repo_id="legacy-example-monolith",
+                datastore_kind="db2",
+                access_kinds=["read"],
+                table_canonical_name="product",
+            )
+            assert len(mono_db2_reads) == 1
+            assert mono_db2_reads[0]["source_name"] == ".loadProduct()"
+            assert mono_db2_reads[0]["datastore_host"] == "storefront-db2"
+            assert mono_db2_reads[0]["database_name"] == "ORDERDB"
+            assert any(
+                "CustomerOrderServicesImpl.java#L6-L6" in loc
+                for loc in mono_db2_reads[0]["evidence_locators"]
+            )
+
+            cat_pg_writes = writer.query_component_table_access(
+                combined_snapshot,
+                repo_id="legacy-example-catalog-service",
+                datastore_kind="postgresql",
+                access_kinds=["write"],
+                table_canonical_name="product",
+            )
+            assert len(cat_pg_writes) == 1
+            assert cat_pg_writes[0]["source_name"] == ".update()"
+            assert cat_pg_writes[0]["datastore_host"] == "postgres"
+
+            # Verify physical separation + cross-datastore duplication of Product tables.
+            dup_rows, _, _ = driver.execute_query(
+                "MATCH (ds:Datastore {snapshot_id: $snap, resolution_status: 'resolved'})"
+                "-[:STORES]->(t:Table {canonical_name: 'product'}) "
+                "RETURN ds.kind AS kind, t.table_id AS tid ORDER BY kind",
+                snap=combined_snapshot,
+                database_="neo4j",
+            )
+            assert [r["kind"] for r in dup_rows] == ["db2", "postgresql"]
+            assert dup_rows[0]["tid"] != dup_rows[1]["tid"]
+
+            # Verify unknown dynamic query, mapping-only Category, and unresolved Dojo binding.
+            unk_rows, _, _ = driver.execute_query(
+                "MATCH (sym:SymbolObservation {snapshot_id: $snap, name: '.dynamicLookup()'})"
+                "-[r:UNKNOWN_DATABASE_ACCESS]->(ds:Datastore {kind: 'db2'}) "
+                "RETURN r.access_kind AS akind, r.operations AS ops",
+                snap=combined_snapshot,
+                database_="neo4j",
+            )
+            assert len(unk_rows) == 1
+            assert unk_rows[0]["akind"] == "unknown"
+
+            dojo_rows, _, _ = driver.execute_query(
+                "MATCH (cs:ComponentState {snapshot_id: $snap, "
+                "repo_id: 'legacy-example-frontend-dojo'})-[r:BINDS_DATASTORE]->(ds:Datastore) "
+                "RETURN r.resolution_status AS status, r.resolution_reason AS reason",
+                snap=combined_snapshot,
+                database_="neo4j",
+            )
+            assert [(r["status"], r["reason"]) for r in dojo_rows] == [
+                ("unresolved", "unconfigured_jndi")
+            ]
+        finally:
+            driver.execute_query(
+                "MATCH (s:Snapshot {snapshot_id: $snap}) "
+                "OPTIONAL MATCH (s)-[:RECORDED_BY]->(er:ExtractionRun) "
+                "OPTIONAL MATCH (s)-[:HAS_COMPONENT]->(cs:ComponentState) "
+                "OPTIONAL MATCH (cs)-[:HAS_CODE_GRAPH]->(cg:CodeGraph) "
+                "OPTIONAL MATCH (cg)-[:HAS_FILE]->(f:File) "
+                "DETACH DELETE f, cg, cs, er, s",
+                snap=combined_snapshot,
+                database_="neo4j",
+            )
+            driver.execute_query(
+                "MATCH (n) WHERE (n:Observation OR n:Table OR n:Datastore) "
+                "AND n.snapshot_id = $snap DETACH DELETE n",
+                snap=combined_snapshot,
+                database_="neo4j",
+            )

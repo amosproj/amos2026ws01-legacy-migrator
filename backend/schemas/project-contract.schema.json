@@ -683,6 +683,536 @@
       "title": "CouplingResult",
       "type": "object"
     },
+    "DatabaseAccessFact": {
+      "additionalProperties": false,
+      "description": "Classified database access, mapping, initialization, or unknown operation fact.",
+      "properties": {
+        "recordId": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Recordid",
+          "type": "string"
+        },
+        "repoId": {
+          "minLength": 1,
+          "title": "Repoid",
+          "type": "string"
+        },
+        "accessKind": {
+          "enum": [
+            "read",
+            "write",
+            "mapping_only",
+            "init",
+            "unknown"
+          ],
+          "title": "Accesskind",
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Operations",
+          "type": "array"
+        },
+        "resolutionStatus": {
+          "enum": [
+            "resolved",
+            "unresolved",
+            "ambiguous",
+            "unsupported"
+          ],
+          "title": "Resolutionstatus",
+          "type": "string"
+        },
+        "resolutionReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolutionreason"
+        },
+        "datastoreId": {
+          "minLength": 1,
+          "title": "Datastoreid",
+          "type": "string"
+        },
+        "datastoreKey": {
+          "minLength": 1,
+          "title": "Datastorekey",
+          "type": "string"
+        },
+        "tableId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tableid"
+        },
+        "tableKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tablekey"
+        },
+        "symbolObservationId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbolobservationid"
+        },
+        "fileId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fileid"
+        },
+        "queryNames": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Querynames",
+          "type": "array"
+        },
+        "entityNames": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Entitynames",
+          "type": "array"
+        },
+        "sourceSpan": {
+          "$ref": "#/$defs/SourceSpan"
+        },
+        "evidenceSpans": {
+          "items": {
+            "$ref": "#/$defs/SourceSpan"
+          },
+          "minItems": 1,
+          "title": "Evidencespans",
+          "type": "array"
+        },
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Evidenceids",
+          "type": "array"
+        },
+        "evidenceLocators": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Evidencelocators",
+          "type": "array"
+        }
+      },
+      "required": [
+        "recordId",
+        "repoId",
+        "accessKind",
+        "operations",
+        "resolutionStatus",
+        "datastoreId",
+        "datastoreKey",
+        "sourceSpan",
+        "evidenceSpans",
+        "evidenceIds",
+        "evidenceLocators"
+      ],
+      "title": "DatabaseAccessFact",
+      "type": "object"
+    },
+    "DatabaseAccessGraph": {
+      "additionalProperties": false,
+      "description": "Canonical extracted database access subgraph for one analysis snapshot.",
+      "properties": {
+        "schemaVersion": {
+          "const": "1.0.0",
+          "default": "1.0.0",
+          "title": "Schemaversion",
+          "type": "string"
+        },
+        "recordType": {
+          "const": "DatabaseAccessGraph",
+          "default": "DatabaseAccessGraph",
+          "title": "Recordtype",
+          "type": "string"
+        },
+        "snapshotId": {
+          "minLength": 1,
+          "title": "Snapshotid",
+          "type": "string"
+        },
+        "extractor": {
+          "$ref": "#/$defs/Extractor"
+        },
+        "datastores": {
+          "items": {
+            "$ref": "#/$defs/DatastoreContext"
+          },
+          "title": "Datastores",
+          "type": "array"
+        },
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/DatastoreBindingContext"
+          },
+          "title": "Bindings",
+          "type": "array"
+        },
+        "tables": {
+          "items": {
+            "$ref": "#/$defs/TableContext"
+          },
+          "title": "Tables",
+          "type": "array"
+        },
+        "accesses": {
+          "items": {
+            "$ref": "#/$defs/DatabaseAccessFact"
+          },
+          "title": "Accesses",
+          "type": "array"
+        }
+      },
+      "required": [
+        "snapshotId",
+        "extractor"
+      ],
+      "title": "DatabaseAccessGraph",
+      "type": "object"
+    },
+    "DatastoreBindingContext": {
+      "additionalProperties": false,
+      "description": "Component-to-datastore configuration binding within a snapshot.",
+      "properties": {
+        "recordId": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Recordid",
+          "type": "string"
+        },
+        "repoId": {
+          "minLength": 1,
+          "title": "Repoid",
+          "type": "string"
+        },
+        "datastoreId": {
+          "minLength": 1,
+          "title": "Datastoreid",
+          "type": "string"
+        },
+        "datastoreKey": {
+          "minLength": 1,
+          "title": "Datastorekey",
+          "type": "string"
+        },
+        "bindingName": {
+          "minLength": 1,
+          "title": "Bindingname",
+          "type": "string"
+        },
+        "jndiName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jndiname"
+        },
+        "persistenceUnit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Persistenceunit"
+        },
+        "resolutionStatus": {
+          "enum": [
+            "resolved",
+            "unresolved",
+            "ambiguous",
+            "unsupported"
+          ],
+          "title": "Resolutionstatus",
+          "type": "string"
+        },
+        "resolutionReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolutionreason"
+        },
+        "rawLocator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rawlocator"
+        },
+        "unresolvedPlaceholders": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unresolvedplaceholders",
+          "type": "array"
+        },
+        "fileIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fileids",
+          "type": "array"
+        },
+        "evidenceSpans": {
+          "items": {
+            "$ref": "#/$defs/SourceSpan"
+          },
+          "title": "Evidencespans",
+          "type": "array"
+        },
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidenceids",
+          "type": "array"
+        },
+        "evidenceLocators": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidencelocators",
+          "type": "array"
+        }
+      },
+      "required": [
+        "recordId",
+        "repoId",
+        "datastoreId",
+        "datastoreKey",
+        "bindingName",
+        "resolutionStatus"
+      ],
+      "title": "DatastoreBindingContext",
+      "type": "object"
+    },
+    "DatastoreContext": {
+      "additionalProperties": false,
+      "description": "Snapshot-scoped datastore endpoint resolved from runtime configuration or DDL.",
+      "properties": {
+        "datastoreId": {
+          "minLength": 1,
+          "title": "Datastoreid",
+          "type": "string"
+        },
+        "datastoreKey": {
+          "minLength": 1,
+          "title": "Datastorekey",
+          "type": "string"
+        },
+        "kind": {
+          "minLength": 1,
+          "title": "Kind",
+          "type": "string"
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Host"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Port"
+        },
+        "databaseName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Databasename"
+        },
+        "canonicalDatabaseName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Canonicaldatabasename"
+        },
+        "containerName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Containername"
+        },
+        "repoId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repoid"
+        },
+        "resolutionStatus": {
+          "enum": [
+            "resolved",
+            "unresolved",
+            "ambiguous",
+            "unsupported"
+          ],
+          "title": "Resolutionstatus",
+          "type": "string"
+        },
+        "resolutionReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolutionreason"
+        },
+        "rawLocator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rawlocator"
+        },
+        "unresolvedPlaceholders": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unresolvedplaceholders",
+          "type": "array"
+        },
+        "evidenceSpans": {
+          "items": {
+            "$ref": "#/$defs/SourceSpan"
+          },
+          "title": "Evidencespans",
+          "type": "array"
+        },
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidenceids",
+          "type": "array"
+        },
+        "evidenceLocators": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidencelocators",
+          "type": "array"
+        }
+      },
+      "required": [
+        "datastoreId",
+        "datastoreKey",
+        "kind",
+        "resolutionStatus"
+      ],
+      "title": "DatastoreContext",
+      "type": "object"
+    },
     "DecommissionCandidate": {
       "description": "Candidate entity or module safe for decommissioning.",
       "properties": {
@@ -1609,6 +2139,7 @@
         "Field",
         "Enum",
         "Table",
+        "Datastore",
         "CodeEntity",
         "ExternalSymbol",
         "Module",
@@ -2052,7 +2583,14 @@
         "REFERENCES",
         "IMPORTS",
         "DERIVED_FROM",
-        "SOURCED_FROM"
+        "SOURCED_FROM",
+        "BINDS_DATASTORE",
+        "READS_TABLE",
+        "WRITES_TABLE",
+        "MAPS_TABLE",
+        "INITIALIZES_TABLE",
+        "INITIALIZES_DATASTORE",
+        "UNKNOWN_DATABASE_ACCESS"
       ],
       "title": "RelationshipType",
       "type": "string"
@@ -2570,6 +3108,129 @@
       "title": "SymbolQuerySymbol",
       "type": "object"
     },
+    "TableContext": {
+      "additionalProperties": false,
+      "description": "Snapshot-scoped physical or mapped database table belonging to one datastore.",
+      "properties": {
+        "tableId": {
+          "minLength": 1,
+          "title": "Tableid",
+          "type": "string"
+        },
+        "tableKey": {
+          "minLength": 1,
+          "title": "Tablekey",
+          "type": "string"
+        },
+        "datastoreId": {
+          "minLength": 1,
+          "title": "Datastoreid",
+          "type": "string"
+        },
+        "datastoreKey": {
+          "minLength": 1,
+          "title": "Datastorekey",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "canonicalName": {
+          "minLength": 1,
+          "title": "Canonicalname",
+          "type": "string"
+        },
+        "schemaName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schemaname"
+        },
+        "namingSource": {
+          "enum": [
+            "explicit",
+            "jpa_default",
+            "sql",
+            "nosql_default",
+            "annotation",
+            "config"
+          ],
+          "title": "Namingsource",
+          "type": "string"
+        },
+        "resourceKind": {
+          "default": "table",
+          "enum": [
+            "table",
+            "collection",
+            "keyspace",
+            "bucket",
+            "prefix",
+            "unknown"
+          ],
+          "title": "Resourcekind",
+          "type": "string"
+        },
+        "resolutionStatus": {
+          "enum": [
+            "resolved",
+            "unresolved",
+            "ambiguous",
+            "unsupported"
+          ],
+          "title": "Resolutionstatus",
+          "type": "string"
+        },
+        "entityNames": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Entitynames",
+          "type": "array"
+        },
+        "evidenceSpans": {
+          "items": {
+            "$ref": "#/$defs/SourceSpan"
+          },
+          "title": "Evidencespans",
+          "type": "array"
+        },
+        "evidenceIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidenceids",
+          "type": "array"
+        },
+        "evidenceLocators": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidencelocators",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tableId",
+        "tableKey",
+        "datastoreId",
+        "datastoreKey",
+        "name",
+        "canonicalName",
+        "namingSource",
+        "resolutionStatus"
+      ],
+      "title": "TableContext",
+      "type": "object"
+    },
     "UnresolvedSymbolObservationPayload": {
       "additionalProperties": false,
       "description": "A graph endpoint with no verified source span.",
@@ -2830,6 +3491,9 @@
     },
     {
       "$ref": "#/$defs/GraphContext"
+    },
+    {
+      "$ref": "#/$defs/DatabaseAccessGraph"
     },
     {
       "$ref": "#/$defs/GraphNode"

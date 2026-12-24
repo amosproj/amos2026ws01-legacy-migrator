@@ -6,6 +6,7 @@ from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
 
+from migration_assistant.adapters.outbound.database_access import extract_database_access
 from migration_assistant.application.diagnostics import capture_diagnostics
 from migration_assistant.application.graph_context import build_graph_context
 from migration_assistant.application.ports.git_repo import GitRepo
@@ -105,9 +106,18 @@ class PipelineService:
             (run / "graph-context.json").write_text(
                 context.model_dump_json(by_alias=True) + "\n", encoding="utf-8"
             )
+            database_access = extract_database_access(
+                snapshot_id=handoff.snapshot_id,
+                sources=loaded.files,
+                entities=handoff.all_entities,
+            )
+            (run / "database-access.json").write_text(
+                database_access.model_dump_json(by_alias=True) + "\n", encoding="utf-8"
+            )
 
             try:
                 self.persistence_writer.persist_handoff(handoff, context=context)
+                self.persistence_writer.persist_database_access(database_access)
             # TODO handle errors more gracefully here. This does not catch neo4j errors
             except (OSError, ValueError, RuntimeError) as error:
                 raise PipelineError(f"Persistng code graph to neo4j failed: {error}") from error

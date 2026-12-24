@@ -43,6 +43,8 @@ flowchart TD
     F["File (snapshot_id, file_id, extraction_status)"]
     EV["Evidence (evidence_id, kind, locator)"]
     OBS["Observation (:SymbolObservation / :ExternalSymbolObservation / :UnresolvedSymbolObservation)"]
+    DS["Datastore (snapshot_id, datastore_id)"]
+    T["Table (snapshot_id, table_id)"]
 
     P -->|HAS_STAGE| ST
     P -->|HAS_SNAPSHOT| S
@@ -50,17 +52,28 @@ flowchart TD
     S -->|RECORDED_BY| ER
     S -->|HAS_COMPONENT| CS
     S -->|SCOPES| OBS
+    S -->|SCOPES| DS
+    S -->|SCOPES| T
     S -->|HAS_EVIDENCE| EV
     CS -->|OF_COMPONENT| C
     CS -->|AT_COMMIT| CM
     CS -->|HAS_CODE_GRAPH| CG
     CS -->|HAS_EVIDENCE| EV
+    CS -->|BINDS_DATASTORE| DS
     CG -->|HAS_FILE| F
     CG -->|HAS_MEMBER| OBS
     F -->|AT_COMMIT| CM
     F -->|DECLARES| OBS
     F -->|HAS_EVIDENCE| EV
+    F -->|BINDS_DATASTORE| DS
+    DS -->|STORES| T
+    OBS -->|"READS_TABLE / WRITES_TABLE / MAPS_TABLE"| T
+    OBS -->|UNKNOWN_DATABASE_ACCESS| DS
+    F -->|"INITIALIZES_TABLE / MAPS_TABLE"| T
+    F -->|INITIALIZES_DATASTORE| DS
     EV -->|EVIDENCES| OBS
+    EV -->|EVIDENCES| DS
+    EV -->|EVIDENCES| T
 ```
 
 ### Node labels and uniqueness keys
@@ -78,6 +91,8 @@ flowchart TD
 | `Commit` | `(repo_id, commit_sha)` | Pinned Git revision referenced by `ComponentState` and `File` nodes. |
 | `Evidence` | `evidence_id` | Canonical provenance node (`source_span`, `source_file`, `commit`, or `reference` locator) preserving existing `git:...` evidence references. |
 | `Observation` | `(snapshot_id, observation_id)` | Existing `:SymbolObservation`, `:ExternalSymbolObservation`, and `:UnresolvedSymbolObservation` nodes and symbol-to-symbol relationships. |
+| `Datastore` | `(snapshot_id, datastore_id)` | Snapshot-scoped database endpoint (`db2`, `postgresql`, etc.) or explicit `unresolved` / `ambiguous` / `unsupported` binding, linked via `SCOPES`, `BINDS_DATASTORE`, `STORES`, `INITIALIZES_DATASTORE`, and `UNKNOWN_DATABASE_ACCESS`; see [database-access-extraction.md](database-access-extraction.md). |
+| `Table` | `(snapshot_id, table_id)` | Snapshot-scoped database table stored by one `Datastore` (`STORES`), linked via `SCOPES`, `READS_TABLE`, `WRITES_TABLE`, `MAPS_TABLE`, and `INITIALIZES_TABLE`. |
 
 ### Stage identity, analysis identity, and missing context
 
@@ -110,6 +125,13 @@ association for already-persisted data:
    relationships, and any existing context hints for `snapshot_id` from Neo4j,
    combines them with optionally supplied manifest/source/project/stage inputs,
    and persists the extended graph structure non-destructively.
+4. **`persist_database_access(graph, *, driver=None)`** and
+   **`load_database_access(snapshot_id, *, driver=None)`** (exposed via
+   `migration_assistant.api`): Additively persist and read `DatabaseAccessGraph`
+   records using `DATABASE_CONSTRAINTS` (`datastore_identity`, `table_identity`).
+   `query_component_table_access(...)` is available directly on
+   `Neo4jPersistenceWriter` / `Neo4jDatabaseWriter` (not on
+   `migration_assistant.api`).
 
 ### Verifying ownership paths in Neo4j
 

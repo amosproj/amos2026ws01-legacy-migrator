@@ -40,6 +40,7 @@ class GraphNodeType(StrEnum):
     FIELD = "Field"
     ENUM = "Enum"
     TABLE = "Table"
+    DATASTORE = "Datastore"
     CODE_ENTITY = "CodeEntity"
     EXTERNAL_SYMBOL = "ExternalSymbol"
     MODULE = "Module"
@@ -117,6 +118,13 @@ class RelationshipType(StrEnum):
     IMPORTS = "IMPORTS"
     DERIVED_FROM = "DERIVED_FROM"
     SOURCED_FROM = "SOURCED_FROM"
+    BINDS_DATASTORE = "BINDS_DATASTORE"
+    READS_TABLE = "READS_TABLE"
+    WRITES_TABLE = "WRITES_TABLE"
+    MAPS_TABLE = "MAPS_TABLE"
+    INITIALIZES_TABLE = "INITIALIZES_TABLE"
+    INITIALIZES_DATASTORE = "INITIALIZES_DATASTORE"
+    UNKNOWN_DATABASE_ACCESS = "UNKNOWN_DATABASE_ACCESS"
 
 
 class _ContractModel(BaseModel):
@@ -908,6 +916,115 @@ class GraphContext(_ContractModel):
     evidences: list[EvidenceContext] = Field(default_factory=list)
     coverage: ExtractionCoverage
     missing_context: list[str] = Field(default_factory=list)
+
+
+DatabaseAccessKind = Literal["read", "write", "mapping_only", "init", "unknown"]
+DatastoreResolutionStatus = Literal["resolved", "unresolved", "ambiguous", "unsupported"]
+TableNamingSource = Literal[
+    "explicit",
+    "jpa_default",
+    "sql",
+    "nosql_default",
+    "annotation",
+    "config",
+]
+TableResourceKind = Literal["table", "collection", "keyspace", "bucket", "prefix", "unknown"]
+
+
+class DatastoreContext(_ContractModel):
+    """Snapshot-scoped datastore endpoint resolved from runtime configuration or DDL."""
+
+    datastore_id: str = Field(min_length=1)
+    datastore_key: str = Field(min_length=1)
+    kind: str = Field(min_length=1)
+    host: str | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    database_name: str | None = None
+    canonical_database_name: str | None = None
+    container_name: str | None = None
+    repo_id: str | None = None
+    resolution_status: DatastoreResolutionStatus
+    resolution_reason: str | None = None
+    raw_locator: str | None = None
+    unresolved_placeholders: list[str] = Field(default_factory=list)
+    evidence_spans: list[SourceSpan] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    evidence_locators: list[str] = Field(default_factory=list)
+
+
+class DatastoreBindingContext(_ContractModel):
+    """Component-to-datastore configuration binding within a snapshot."""
+
+    record_id: Sha256Digest
+    repo_id: str = Field(min_length=1)
+    datastore_id: str = Field(min_length=1)
+    datastore_key: str = Field(min_length=1)
+    binding_name: str = Field(min_length=1)
+    jndi_name: str | None = None
+    persistence_unit: str | None = None
+    resolution_status: DatastoreResolutionStatus
+    resolution_reason: str | None = None
+    raw_locator: str | None = None
+    unresolved_placeholders: list[str] = Field(default_factory=list)
+    file_ids: list[str] = Field(default_factory=list)
+    evidence_spans: list[SourceSpan] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    evidence_locators: list[str] = Field(default_factory=list)
+
+
+class TableContext(_ContractModel):
+    """Snapshot-scoped physical or mapped database table belonging to one datastore."""
+
+    table_id: str = Field(min_length=1)
+    table_key: str = Field(min_length=1)
+    datastore_id: str = Field(min_length=1)
+    datastore_key: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    canonical_name: str = Field(min_length=1)
+    schema_name: str | None = None
+    naming_source: TableNamingSource
+    resource_kind: TableResourceKind = "table"
+    resolution_status: DatastoreResolutionStatus
+    entity_names: list[str] = Field(default_factory=list)
+    evidence_spans: list[SourceSpan] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    evidence_locators: list[str] = Field(default_factory=list)
+
+
+class DatabaseAccessFact(_ContractModel):
+    """Classified database access, mapping, initialization, or unknown operation fact."""
+
+    record_id: Sha256Digest
+    repo_id: str = Field(min_length=1)
+    access_kind: DatabaseAccessKind
+    operations: list[str] = Field(min_length=1)
+    resolution_status: DatastoreResolutionStatus
+    resolution_reason: str | None = None
+    datastore_id: str = Field(min_length=1)
+    datastore_key: str = Field(min_length=1)
+    table_id: str | None = None
+    table_key: str | None = None
+    symbol_observation_id: str | None = None
+    file_id: str | None = None
+    query_names: list[str] = Field(default_factory=list)
+    entity_names: list[str] = Field(default_factory=list)
+    source_span: SourceSpan
+    evidence_spans: list[SourceSpan] = Field(min_length=1)
+    evidence_ids: list[str] = Field(min_length=1)
+    evidence_locators: list[str] = Field(min_length=1)
+
+
+class DatabaseAccessGraph(_ContractModel):
+    """Canonical extracted database access subgraph for one analysis snapshot."""
+
+    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    record_type: Literal["DatabaseAccessGraph"] = "DatabaseAccessGraph"
+    snapshot_id: str = Field(min_length=1)
+    extractor: Extractor
+    datastores: list[DatastoreContext] = Field(default_factory=list)
+    bindings: list[DatastoreBindingContext] = Field(default_factory=list)
+    tables: list[TableContext] = Field(default_factory=list)
+    accesses: list[DatabaseAccessFact] = Field(default_factory=list)
 
 
 def _evidence_locator(span: SourceSpan) -> str:

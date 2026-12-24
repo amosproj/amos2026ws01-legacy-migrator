@@ -51,7 +51,7 @@ Generated from `sbom.spdx.json` and locked package metadata. Review license term
 | @types/react | 19.3.0 | MIT | locked package metadata; artifact=https://registry.npmjs.org/@types/react/-/react-19.3.0.tgz; sha512=374ac50ae1fd628c46f7f9bad65f4c7e924a7e62ce554d1e9bb8a9233e9346049292f45e2c1f6f2fce4607ecabf01b3995eaa9be0f7a252c05e194b5b38be242 |
 | @types/trusted-types | 2.0.7 | MIT | locked package metadata; artifact=https://registry.npmjs.org/@types/trusted-types/-/trusted-types-2.0.7.tgz; sha512=49c68f767d5d41cce06e5d101537933a65471542eddfde17260390368c95859eabdaf2e730b25f04f779dd2079d93ff71b7e95235fe0d8c65a5f47300ee5ec7f |
 | @upsetjs/venn.js | 2.0.0 | MIT | locked package metadata; artifact=https://registry.npmjs.org/@upsetjs/venn.js/-/venn.js-2.0.0.tgz; sha512=59b0612eba28c9e3ee435559c6b263b4bbd37383557e93b22b1d2c2aa8a8abd6d7d42d66ec98329249fc80baedc2e9818a85c8a9a9bc0cbc69f3c01d6ee7ba1f |
-| amos-sunset-tracker-frontend | 0.1.0 | MIT | repository LICENSE; artifact=https://github.com/amosproj/amos2026ws01-legacy-migrator; sha512=502813e994b6cc51567827b822dcd255a2aff1cfc44cf3fa286a5dd168f62e0cb5a1fbfd40584b7cb66f7f9d52b331ba464e76638ecae3ad83671e11fcf9893e |
+| amos-sunset-tracker-frontend | 0.1.0 | MIT | repository LICENSE; artifact=https://github.com/amosproj/amos2026ws01-legacy-migrator; sha512=5f99bc97dab8a4a994c0756acf8eed23dbb96857a9383e3df18240bdcf3e32d41d94063c20b03f1f7cfe4fca0b3d95a46e6bb371702bea7028314cb4b0bc3591 |
 | annotated-doc | 0.0.5 | MIT | locked package metadata; artifact=https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/annotated_doc-0.0.5-py3-none-any.whl; sha512=ca04c60a3567f2f13ca2b30520ec89e9babeab0a6c58d490b02cb91e2aaffcb72e1a379a42848e44a254e332713cf791c2840360f05ce6b50ed58145911fc777 |
 | annotated-types | 0.8.0 | MIT | locked package metadata; artifact=https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl; sha512=7ac6e108608d60de7b6980f87c3321777b82903f12b32409fc997d638711684ce9d8b800c8e1be7b86edf983fc8e70d032413fb0b622b7b2e49df27724833490 |
 | anyio | 4.16.0 | MIT | locked package metadata; artifact=https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl; sha512=b9fe53eb451b16c1e8cc924ec401678dc9a5f08dd4b3feba2f966883163b10a9fdf2724c3ed2ac4405bfbe24f3fe1af7ccac758c81036c0750fccc8816bab97d |
@@ -118,6 +118,7 @@ Generated from `sbom.spdx.json` and locked package metadata. Review license term
 | import-meta-resolve | 4.2.0 | MIT | locked package metadata; artifact=https://registry.npmjs.org/import-meta-resolve/-/import-meta-resolve-4.2.0.tgz; sha512=22abf67f369340ddbcb3f170640a05ab4652b3fee13001c9557fb0f0f665ddc635f4fc64ea31456a5c50a087d6dbcdba8bf7c32d7bfc2221194484f4943b9672 |
 | internmap | 1.0.1 | ISC | locked package metadata; artifact=https://registry.npmjs.org/internmap/-/internmap-1.0.1.tgz; sha512=94307961c70cc9d141b5ab15b719d9dcc4411ee6a813c18ab29a6af8472128bd94e272bf0e61293c7347f0c65ee4790cb694a24d2399c1f374b736233bf94913 |
 | internmap | 2.0.3 | ISC | locked package metadata; artifact=https://registry.npmjs.org/internmap/-/internmap-2.0.3.tgz; sha512=e4787b635c106ef639a281a03db0da2f98982c03f331352b8ccba5b241cb1fac27bff03ed6ae6b8046a2baa12307ea3119721566cd4517e47f28f37765241862 |
+| javaproperties | 0.8.2 | MIT | locked package metadata; artifact=https://files.pythonhosted.org/packages/fd/be/cf9d60226f19072d6033dd2696782446272c147f4527c1906ae99b784dcc/javaproperties-0.8.2-py3-none-any.whl; sha512=be5f83dca209dc9a532b79dcc07230bc8c785e18ea1068d184cb382a3267906ac55e5910b1af583060f352de895e09a92e4eb9cbd156787423bfaac084049451 |
 | katex | 0.18.10 | MIT | locked package metadata; artifact=https://registry.npmjs.org/katex/-/katex-0.18.10.tgz; sha512=fc1ea9f5e63d0d7eda1c17e99077698ab0d3679407f714f02fdcbcdfb3d6bb3bafe353b98c576a350c1540442c8a6634fe254d930058e3ee2131f850edde036f |
 | khroma | 2.1.0 | MIT | Reviewed MIT license text at package/license in the exact lockfile-pinned npm tarball: https://registry.npmjs.org/khroma/-/khroma-2.1.0.tgz; artifact=https://registry.npmjs.org/khroma/-/khroma-2.1.0.tgz; sha512=2ecf7ddf3bb37dac8adbaf52be4f61ce978650aa1bfec220673c8761d8d0a007507ad44aa4e2e3fa4fd0410ffa422d18cfae669513ab7ddf84bfed7eeddcfd2b |
 | layout-base | 1.0.2 | MIT | locked package metadata; artifact=https://registry.npmjs.org/layout-base/-/layout-base-1.0.2.tgz; sha512=f21da854464d92d2f8047d8908e23dd220f5c97c0bea2356eca702293d90660409476bdba83b257424cf454f4d89f4c2a8765c8b9ed7bd0435e584eefac4d83e |
@@ -146,10 +147,11 @@ Generated from `sbom.spdx.json` and locked package metadata. Review license term
 | rw | 1.3.3 | BSD-3-Clause | locked package metadata; artifact=https://registry.npmjs.org/rw/-/rw-1.3.3.tgz; sha512=3dd85d5b2f3d4a26688012dac38db375eaad449fffcc57763e041abdc2020d48094f9a16d7440244a6c9e9b838af4fd463633a056779b64c6e18546f0a481f1d |
 | safer-buffer | 2.1.2 | MIT | locked package metadata; artifact=https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz; sha512=619a372bcd920fb462ca2d04d4440fa232f3ee4a5ea6749023d2323db1c78355d75debdbe5d248eeda72376003c467106c71bbbdcc911e4d1c6f0a9c42b894b6 |
 | scheduler | 0.28.0 | MIT | locked package metadata; artifact=https://registry.npmjs.org/scheduler/-/scheduler-0.28.0.tgz; sha512=8eea2b7c2988908c3cb53fa9e415d29ba3c98d017fc9c11898acb3511088b7f45a64884bf8fba56d0f58bb6cf51dd3890dda834e5c40d7ec4a0661d726c73303 |
+| sqlglot | 30.41.0 | MIT | locked package metadata; artifact=https://files.pythonhosted.org/packages/f2/22/c0e526d34dfbc370daf1813558f023c412b71b0d088a6fee375cb58b289d/sqlglot-30.41.0-py3-none-any.whl; sha512=7eb18c8af9281b28eb210404bd72ae83ca5a8f620decd94fd56e2614e482bf87d5bd3c5965d39f023abfa15f5a048ba74c29d289f6be4161a781ab9ef41fc49e |
 | starlette | 1.10.0 | BSD-3-Clause | locked package metadata; artifact=https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl; sha512=443243c69b62ce227da196538bea655b374c141e2ef037ca49f875ceebdf98c107515e1453dfab8092b6aeecb6af31e3638cef2b2a15d0dff350a6a0194a69d9 |
 | stylis | 4.4.0 | MIT | locked package metadata; artifact=https://registry.npmjs.org/stylis/-/stylis-4.4.0.tgz; sha512=e59f59a51cdfb87ea5fd402f08f00f528dfaeb9364db02da654df1f932c7295cc8cf7dfeb1b26a6edad8a02dca0f8fee54eaf6669f8bd0bc927b33fd38757dc8 |
-| SunsetTracker | 0.1.0 | MIT | repository LICENSE; artifact=https://github.com/amosproj/amos2026ws01-legacy-migrator; sha512=233cc2c6dd6f94529611810996a9f98df8c892951bdf5563c04a563abb0ffcc14858ef5c353e3732289b90ac07061dfeb99a700736dc235128a2f8aba32da973 |
-| sunsettracker-backend | 0.1.0 | MIT | repository LICENSE; artifact=https://github.com/amosproj/amos2026ws01-legacy-migrator; sha512=0c61f267a6743dc4659d2f82a9af5ec444852105a551d117fff652ac8f75051040f930c5501e8732d7622ff4fdafff5e4d39d7d7bf7088fd5006d8d98756d287 |
+| SunsetTracker | 0.1.0 | MIT | repository LICENSE; artifact=https://github.com/amosproj/amos2026ws01-legacy-migrator; sha512=5286376f0bd6d5dcfb0582ec683d6f47e78eceafeaf1cd905b76b1eb20cf5228b10923745d15839a2b8e75be5b45b90f8618b89cb2f8b0dd2ca4d340c67b76d2 |
+| sunsettracker-backend | 0.1.0 | MIT | repository LICENSE; artifact=https://github.com/amosproj/amos2026ws01-legacy-migrator; sha512=2c5710eae2b3602598ec08cc82d2df109c48342f09053fd46b0ffda2d8deb57042687987b1548ebc11934c641537146926942f3de4031df2fde13febf8633cb4 |
 | tinyexec | 1.3.1 | MIT | locked package metadata; artifact=https://registry.npmjs.org/tinyexec/-/tinyexec-1.3.1.tgz; sha512=182bc1ddaa32b3de88b8314131c4c1e3a24e47a99d32d013a2ac225bc2655a1b288759a11e2ff19fdb2cfc383b379e791a227212ddaace81bf3470b033a87510 |
 | tree-sitter | 0.25.2 | MIT | locked package metadata; artifact=https://files.pythonhosted.org/packages/47/8a/d48c0414db19307b0fb3bb10d76a3a0cbe275bb293f145ee7fba2abd668e/tree_sitter-0.25.2-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl; sha512=77b9199ac4b8dc04fdb196a278078889ded580157e5fd1d21fe4fd784e911de2890f837ac3971140abf59bfa8fa99014a8609c84c11074780d0dd67e47b37cdd |
 | tree-sitter-bash | 0.25.1 | MIT | locked package metadata; artifact=https://files.pythonhosted.org/packages/25/f0/1bb25519be27460255d3899db677313cfa1e6306988fbf456a3d7e211bbb/tree_sitter_bash-0.25.1-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl; sha512=341c213a2d3bd2873158946b6a3096411ac7c16fa994da0a79f8c4c0a29957ccc592df3c61e92fee00177efa6403f885d157f9584e9f98e805a788dc8d85ce47 |
@@ -4632,6 +4634,31 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
+### javaproperties 0.8.2 — LICENSE
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2016-2024 John Thorvald Wodder II
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 ### katex 0.18.10 — LICENSE
 
 ```text
@@ -5731,6 +5758,31 @@ SOFTWARE.
 MIT License
 
 Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+### sqlglot 30.41.0 — LICENSE
+
+```text
+MIT License
+
+Copyright (c) 2026 Toby Mao
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

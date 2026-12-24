@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from typing import Any
 
 from neo4j import Driver, GraphDatabase
 
+from migration_assistant.adapters.outbound.database_access import extract_database_access
 from migration_assistant.adapters.outbound.git.local_git import LocalGitAdapter
 from migration_assistant.adapters.outbound.git.source_loader import load_sources
 from migration_assistant.adapters.outbound.graphify import GraphifyAdapter
@@ -29,15 +31,18 @@ from migration_assistant.domain.pipeline import (
 )
 from migration_assistant.domain.reference_source import ReferenceSourceConfig
 from migration_assistant.domain.sources import LoadResult, SourceFile
-from shared_contracts.records import GraphContext, SnapshotIdentity
+from shared_contracts.records import DatabaseAccessGraph, GraphContext, SnapshotIdentity
 
 __all__ = [
     "associate_snapshot_context",
+    "extract_database_access",
     "ingest_step",
+    "load_database_access",
     "load_observation_neighbors",
     "load_snapshot",
     "load_snapshot_context",
     "open_graph_driver",
+    "persist_database_access",
     "persist_handoff",
 ]
 
@@ -93,8 +98,11 @@ def persist_handoff(
         stage_id=stage_id,
         ordinal=ordinal,
     )
+    database_access = _load_or_extract_database_access(handoff_dir, handoff)
     with _persistence_writer() as writer:
         writer.persist_handoff(handoff, context=context)
+        if database_access is not None:
+            writer.persist_database_access(database_access)
     return handoff
 
 
@@ -209,6 +217,40 @@ def load_snapshot_context(snapshot_id: str) -> dict[str, Any]:
     """Read the persisted project, stage, component, file, and evidence context."""
     with _persistence_writer() as writer:
         return writer.load_snapshot_context(snapshot_id)
+
+
+def persist_database_access(graph: DatabaseAccessGraph, *, driver: Driver | None = None) -> None:
+    """Persist an extracted DatabaseAccessGraph additively into Neo4j."""
+    with _persistence_writer(driver) as writer:
+        writer.persist_database_access(graph)
+
+
+def load_database_access(snapshot_id: str, *, driver: Driver | None = None) -> DatabaseAccessGraph:
+    """Read persisted database access facts, tables, bindings, and datastores."""
+    with _persistence_writer(driver) as writer:
+        return writer.load_database_access(snapshot_id)
+
+
+def _load_or_extract_database_access(
+    handoff_dir: Path, handoff: RelationshipHandoffResult
+) -> DatabaseAccessGraph | None:
+    db_path = handoff_dir / "database-access.json"
+    if db_path.is_file():
+        return DatabaseAccessGraph.model_validate_json(db_path.read_text(encoding="utf-8"))
+    sources_path = handoff_dir / "sources.jsonl"
+    if sources_path.is_file():
+        rows = [
+            json.loads(line)
+            for line in sources_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if rows:
+            return extract_database_access(
+                snapshot_id=handoff.snapshot_id,
+                sources=rows,
+                entities=handoff.all_entities,
+            )
+    return None
 
 
 def open_graph_driver() -> Driver:

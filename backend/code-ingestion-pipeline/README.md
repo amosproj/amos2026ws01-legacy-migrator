@@ -108,7 +108,7 @@ The local umbrella repository must have its selected component submodules initia
 | `source` | HTTPS URL or local umbrella repository path |
 | `workspace` | Checkout cache, default `.cache/reference` |
 | `public_url` | Base URL used for revision-pinned source links |
-| `include` | File extensions (for example `.java`) and supported exact filenames (for example `Dockerfile`) |
+| `include` | File extensions (for example `.java`) and supported exact filenames (for example `Dockerfile` — note: currently exact-match only, omitting `Dockerfile-catalog-native` and `Dockerfile.multistage`) |
 | `exclude` | Repository-relative glob patterns with `/` separators. `**` crosses directories. Exclusions take precedence over includes. |
 | `max_file_size_kb` | Maximum loaded file size, default 1024 KiB |
 
@@ -116,6 +116,8 @@ Each component is checked out at the commit pinned by the selected stage.
 Components are processed sequentially; selecting all components does not enable
 parallel downloads. Relative configuration paths are resolved from the current
 working directory.
+
+Database extraction rules are defined as typed frozen Python specs (`DatabaseRulesCatalog` / `default_database_rules()` in `migration_assistant.domain.database`) with zero runtime file I/O or container bundling, wired via `create_default_database_extractor(rules=...)`. Direct database-extraction dependencies in `backend/pyproject.toml` are `sqlglot`, `javaproperties`, and `python-dotenv`.
 
 The checkout cache is tied to its source. Use a separate workspace when switching
 sources. The loader checks that component checkouts are clean and match their
@@ -176,9 +178,12 @@ from pathlib import Path
 
 from migration_assistant.api import (
     associate_snapshot_context,
+    extract_database_access,
     ingest_step,
+    load_database_access,
     load_snapshot,
     load_snapshot_context,
+    persist_database_access,
     persist_handoff,
 )
 from migration_assistant.domain.reference_source import load_config
@@ -201,7 +206,7 @@ associated = associate_snapshot_context(
 ```
 
 `ingest_step` keeps its existing `(config, output_dir, *, source_export=None, on_loaded=None, progress=None)` signature and returns a `PipelineResult`.
-`PipelineService.run` also keeps its existing call signature, writes `graph-context.json` and per-component `extraction-coverage.json`, and now calls `PersistenceWriter.persist_handoff(handoff, context=context)`. Any custom `PersistenceWriter` implementation must accept `context: GraphContext | None = None` on `persist_handoff` and implement `persist_context(context: GraphContext) -> None`.
+`PipelineService.run` also keeps its existing call signature, writes `graph-context.json`, `database-access.json`, and per-component `extraction-coverage.json`, and calls `PersistenceWriter.persist_handoff(handoff, context=context)` followed by `PersistenceWriter.persist_database_access(database_access)`. Any custom `PersistenceWriter` implementation must accept `context: GraphContext | None = None` on `persist_handoff` and implement `persist_context(context: GraphContext) -> None` and `persist_database_access(graph: DatabaseAccessGraph) -> None`. See [database access extraction](../../Documentation/graph-schema/database-access-extraction.md) for supported rules, Neo4j representation, and limitations.
 
 `persist_handoff` remains compatible with a single `handoff_dir` argument and accepts optional keyword-only overrides (`project_id`, `project_name`, `project_source`, `project_public_url`, `stage_id`, `ordinal`). It returns rejected rows in `handoff.issues`.
 `associate_snapshot_context` attaches extended project, stage, component, file, and evidence context to an already-persisted snapshot in Neo4j without altering existing observations or symbol relationships.
@@ -249,6 +254,7 @@ Each successful source load creates a unique run directory:
   entities.jsonl
   relationships.jsonl
   graph-context.json
+  database-access.json
   relationship-issues.jsonl       # only when normalization reports issues
   graphs/<repoId>/
     extract.log
@@ -291,6 +297,9 @@ per-component mode, including its existing path-resolution behavior. Its outputs
 - `graph-context.json`: project, stage, component, file, evidence, and coverage
   context written alongside canonical facts; see the
   [extended graph schema](../../Documentation/graph-schema/initial-graph-schema.md).
+- `database-access.json`: extracted datastores, bindings, tables, and typed
+  database access facts; see
+  [database access extraction](../../Documentation/graph-schema/database-access-extraction.md).
 - `relationship-issues.jsonl`: diagnostics with raw edge data, when present.
 
 When Graphify reports one line for a declaration, the handoff writer uses
